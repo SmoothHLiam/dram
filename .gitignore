@@ -6,3 +6,6 @@ web/dram-web.js
 shots/
 web/claude-games/
 dist/
+ios/build/
+ios/Dram.xcodeproj/
+ios/Dram/Info.plist

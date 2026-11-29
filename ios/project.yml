@@ -1,0 +1,31 @@
+# Xcode project for the iPhone app. `ios/build.sh` builds the Rust core and generates Dram.xcodeproj from this.
+name: Dram
+options:
+  bundleIdPrefix: dev.dram
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  Dram:
+    type: application
+    platform: iOS
+    sources:
+      - Dram
+      - path: ../carts
+        type: folder
+        buildPhase: resources
+    info:
+      path: Dram/Info.plist
+      properties:
+        CFBundleDisplayName: Dram
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        SWIFT_VERSION: "5"
+        SWIFT_OBJC_BRIDGING_HEADER: Dram/Bridging.h
+        OTHER_LDFLAGS: -ldram_ios
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/../target/aarch64-apple-ios-sim/release
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/../target/aarch64-apple-ios/release
+        # the Rust library is built for Apple silicon only
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        TARGETED_DEVICE_FAMILY: "1"
