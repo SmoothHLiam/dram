@@ -55,6 +55,8 @@ struct State {
     btn: u8,
     prev: u8,
     rng: u64,
+    trace: Vec<String>,
+    played: Vec<u32>,
 }
 
 impl State {
@@ -95,20 +97,47 @@ impl State {
         }
     }
 
-    fn text(&mut self, s: &str, x: i32, y: i32, c: u8) {
+    fn text(&mut self, s: &str, x: i32, y: i32, c: u8, k: i32) {
         let (mut cx, mut cy) = (x, y);
         for ch in s.chars() {
             if ch == '\n' {
-                (cx, cy) = (x, cy.saturating_add(6));
+                (cx, cy) = (x, cy.saturating_add(6 * k));
                 continue;
             }
             let g = glyph(ch);
             for i in 0..15 {
                 if g >> (14 - i) & 1 == 1 {
-                    self.pix(cx.saturating_add(i % 3), cy.saturating_add(i / 3), c);
+                    self.fill(cx.saturating_add(i % 3 * k), cy.saturating_add(i / 3 * k), k, k, c);
                 }
             }
-            cx = cx.saturating_add(4);
+            cx = cx.saturating_add(4 * k);
+        }
+    }
+
+    fn circ(&mut self, x: i32, y: i32, r: i32, c: u8, fill: bool) {
+        // Clamped so the loop stays short and the sums cannot overflow.
+        let (x, y, r) = (x.clamp(-4096, 4096), y.clamp(-4096, 4096), r.clamp(0, 1024));
+        // midpoint circle: walk one octant, mirror it
+        let (mut dx, mut dy, mut err) = (r, 0, 1 - r);
+        while dx >= dy {
+            if fill {
+                for (hw, row) in [(dx, dy), (dx, -dy), (dy, dx), (dy, -dx)] {
+                    self.fill(x - hw, y + row, 2 * hw + 1, 1, c);
+                }
+            } else {
+                for (px, py) in [(dx, dy), (dy, dx)] {
+                    for (sx, sy) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+                        self.pix(x + px * sx, y + py * sy, c);
+                    }
+                }
+            }
+            dy += 1;
+            if err < 0 {
+                err += 2 * dy + 1;
+            } else {
+                dx -= 1;
+                err += 2 * (dy - dx) + 1;
+            }
         }
     }
 
@@ -142,6 +171,8 @@ pub struct Console {
     st: Rc<RefCell<State>>,
     cpu: Rc<Cell<u32>>,
     error: Option<String>,
+    frame: u64,
+    seeded: bool,
 }
 
 impl Console {
@@ -157,10 +188,12 @@ impl Console {
             btn: 0,
             prev: 0,
             rng: 0x9E37_79B9_7F4A_7C15,
+            trace: Vec::new(),
+            played: vec![0; cart.sounds.len()],
         }));
         let cpu = Rc::new(Cell::new(0));
         let lua = Self::vm(&st, &cpu).map_err(|e| e.to_string())?;
-        let mut con = Console { cart, lua, st, cpu, error: None };
+        let mut con = Console { cart, lua, st, cpu, error: None, frame: 0, seeded: false };
         // Leading newlines make Lua's line numbers match the cart file.
         let src = format!("{}{}", "\n".repeat(con.cart.code_line - 1), con.cart.code);
         let loaded = con.lua.load(src).set_name("=cart").exec();
@@ -230,9 +263,25 @@ impl Console {
             Ok(())
         })?)?;
         let s = st.clone();
-        g.set("text", lua.create_function(move |_, (t, x, y, c): (mlua::LuaString, Option<f64>, Option<f64>, Option<f64>)| {
+        g.set("text", lua.create_function(move |_, (t, x, y, c, k): (mlua::LuaString, Option<f64>, Option<f64>, Option<f64>, Option<f64>)| {
             let c = if c.is_none() { 4 } else { color(c) };
-            s.borrow_mut().text(&t.to_string_lossy(), int(x.unwrap_or(0.0)), int(y.unwrap_or(0.0)), c);
+            let k = int(k.unwrap_or(1.0)).clamp(1, 8);
+            s.borrow_mut().text(&t.to_string_lossy(), int(x.unwrap_or(0.0)), int(y.unwrap_or(0.0)), c, k);
+            Ok(())
+        })?)?;
+        let s = st.clone();
+        g.set("circ", lua.create_function(move |_, (x, y, r, c, fill): (f64, f64, f64, Option<f64>, Option<bool>)| {
+            s.borrow_mut().circ(int(x), int(y), int(r), color(c), fill == Some(true));
+            Ok(())
+        })?)?;
+        let s = st.clone();
+        g.set("trace", lua.create_function(move |_, args: mlua::Variadic<mlua::Value>| {
+            let mut s = s.borrow_mut();
+            // capped so a frontend that never reads traces cannot fill memory
+            if s.trace.len() < 1000 {
+                let line: Vec<String> = args.iter().map(|v| v.to_string().unwrap_or_default()).collect();
+                s.trace.push(line.join(" "));
+            }
             Ok(())
         })?)?;
         let s = st.clone();
@@ -251,6 +300,7 @@ impl Console {
                 return Err(mlua::Error::runtime(format!("sfx: there is no sound {n}")));
             };
             s.voices[int(ch.unwrap_or(0.0)).rem_euclid(4) as usize] = Some(Synth::new(params));
+            s.played[n.floor() as usize] += 1;
             Ok(())
         })?)?;
         let s = st.clone();
@@ -293,7 +343,7 @@ impl Console {
         }
         let mut s = self.st.borrow_mut();
         s.fb.fill(0);
-        s.text(&wrapped, 4, 4, 6);
+        s.text(&wrapped, 4, 4, 6, 1);
         s.voices = [None, None, None, None];
         self.error = Some(msg);
     }
@@ -304,9 +354,57 @@ impl Console {
             let mut s = self.st.borrow_mut();
             s.prev = s.btn;
             s.btn = buttons;
+            // The first press seeds rnd: a person gets a new run each time, the same
+            // scripted input gets the same run.
+            if buttons != 0 && !self.seeded {
+                self.seeded = true;
+                s.rng = s.rng.wrapping_add((self.frame + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93)) | 1;
+            }
         }
+        self.frame += 1;
         self.call("update");
         self.call("draw");
+    }
+
+    /// Lines the cart passed to `trace()` since the last call.
+    pub fn traces(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.st.borrow_mut().trace)
+    }
+
+    /// How many times each sound has been played.
+    pub fn sfx_counts(&self) -> Vec<u32> {
+        self.st.borrow().played.clone()
+    }
+
+    /// Every sound of the cart, rendered to samples at SAMPLE_RATE.
+    pub fn render_sounds(&self) -> Vec<Vec<f32>> {
+        self.cart.sounds.iter().map(|p| Synth::new(*p).collect()).collect()
+    }
+
+    /// Test tooling: run extra Lua inside the cart's VM. It sees the cart's globals.
+    pub fn exec(&mut self, code: &str, name: &str) {
+        if self.error.is_none() {
+            self.cpu.set(0);
+            let result = self.lua.load(code).set_name(format!("={name}")).exec();
+            self.check(result);
+        }
+    }
+
+    /// Test tooling: call the global `bot(frame)` if there is one and return the buttons it
+    /// asks for, as letters from `lrudab`.
+    pub fn bot(&mut self, frame: u32) -> Option<String> {
+        if self.error.is_some() {
+            return None;
+        }
+        self.cpu.set(0);
+        let f = self.lua.globals().get::<Function>("bot").ok()?;
+        match f.call::<Option<String>>(frame) {
+            Ok(held) => held,
+            Err(e) => {
+                self.check(Err(e));
+                None
+            }
+        }
     }
 
     /// The script error that stopped the game, if any.
@@ -390,6 +488,34 @@ mod tests {
     }
 
     #[test]
+    fn v1_additions() {
+        let code = "score = 0\nfunction update() if btnp(4) then score = score + 1 trace('score', score) end end\nfunction draw() cls(0) circ(80, 72, 10, 6, true) circ(20, 20, 5, 8) text('I', 100, 0, 4, 3) pix(0, 0, rnd(15) + 1) end";
+        let mut c = Console::load(&cart(code)).unwrap();
+        c.exec("function bot(f) if score < 2 and f % 2 == 0 then return 'a' end end", "bot");
+        let mut first = Vec::new();
+        for f in 0..10 {
+            let held = c.bot(f).map_or(0, |_| A);
+            c.tick(held);
+            first.push(c.pixels()[0]);
+        }
+        assert_eq!(c.error(), None);
+        assert_eq!(c.traces(), ["score 1", "score 2"]); // the bot reacted to the cart's state
+        let p = c.pixels();
+        assert_eq!((p[72 * W + 80], p[72 * W + 90], p[72 * W + 91], p[62 * W + 80]), (6, 6, 0, 6));
+        assert_eq!((p[20 * W + 25], p[20 * W + 20], p[15 * W + 20]), (8, 0, 8)); // outline only
+        assert_eq!((p[100], p[2 * W + 108], p[3 * W + 100], p[3 * W + 103]), (4, 4, 0, 4)); // 3x glyph
+
+        // a press on a different frame gives a different random sequence
+        let mut d = Console::load(&cart(code)).unwrap();
+        let mut second = Vec::new();
+        for f in 0..10 {
+            d.tick(if f == 5 { A } else { 0 });
+            second.push(d.pixels()[0]);
+        }
+        assert_ne!(first, second);
+    }
+
+    #[test]
     fn sandbox_and_seeded_random() {
         let code = "assert(not io and not os and not require and not load and not dofile and not print and not pcall and not xpcall)\nr = {rnd(6), rnd(6), rnd(6), rnd(), math.random(1, 6)}\nfunction draw() cls(0) for i = 1, 3 do pix(i, 0, r[i] + 1) end end";
         let run = || {
@@ -412,5 +538,5 @@ fn hello_cart_matches_its_golden_frame() {
     // FNV-1a of the screen. If a deliberate change to the cart, font or drawing breaks this,
     // look at `dram shot carts/hello.dram` and paste the new value.
     let hash = c.pixels().iter().fold(0xcbf29ce484222325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3));
-    assert_eq!(hash, 0x2dbc99890869c330, "new hash: {hash:#x}");
+    assert_eq!(hash, 0x9a6f0d97de5f82ba, "new hash: {hash:#x}");
 }

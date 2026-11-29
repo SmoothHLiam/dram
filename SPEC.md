@@ -1,9 +1,9 @@
-# Dram spec v0.1
+# Dram spec v1.0
 
 Dram is a fantasy console whose intended game developer is an AI agent.
 One rule defines it: **a whole game, with its art and sound, fits in a single context window.**
 
-Status: draft, to be frozen on 2026-12-05. After the freeze it changes once, after the ten-game test.
+Status: final. Version 0.1 was revised once, on 2026-11-28, after nine agents each wrote a game against it. `FINDINGS.md` records what they hit and what changed.
 
 ## The machine
 
@@ -65,6 +65,7 @@ function draw() cls(0) spr(0, 76, 68) end
 - **Header.** `title`, `author` and `model` are required.
 - **Prompt.** Free text. It is part of the game: anyone can read how the game came to exist.
 - **Sprites.** Each sprite is 8 lines of 8 characters. `0`-`9` and `a`-`f` are palette indexes, `.` is transparent. Sprites are numbered from 0 in file order. Blank lines are ignored.
+- **Comments.** In the sprites and sounds parts, a line starting with `#` is a comment.
 - **Sounds.** One sound per line, numbered from 0. A sound is 23 comma-separated numbers in jsfxr order:
   `wave_type` (0 square, 1 sawtooth, 2 sine, 3 noise), `env_attack`, `env_sustain`, `env_punch`, `env_decay`, `base_freq`, `freq_limit`, `freq_ramp`, `freq_dramp`, `vib_strength`, `vib_speed`, `arp_mod`, `arp_speed`, `duty`, `duty_ramp`, `repeat_speed`, `pha_offset`, `pha_ramp`, `lpf_freq`, `lpf_ramp`, `lpf_resonance`, `hpf_freq`, `hpf_ramp`.
 - **Code.** Everything after `--- code` to the end of the file.
@@ -88,15 +89,17 @@ The console provides these functions. Coordinates are pixels from the top left. 
 | `line(x0, y0, x1, y1, c)` | Draw a line |
 | `rect(x, y, w, h, c, fill)` | Draw a rectangle outline, or a filled one if `fill` is true |
 | `spr(n, x, y, flip_x, flip_y)` | Draw sprite `n` with its top left at `x, y` |
-| `text(s, x, y, c)` | Draw text. Glyphs are 3 x 5 in a 4 x 6 cell, so the screen holds 40 x 24 characters. Lowercase draws as uppercase. `\n` starts a new line. |
+| `circ(x, y, r, c, fill)` | Draw a circle outline with center `x, y` and radius `r`, or a filled one if `fill` is true. It is `2r + 1` pixels across. |
+| `text(s, x, y, c, scale)` | Draw text. Glyphs are 3 x 5 in a 4 x 6 cell, so the screen holds 40 x 24 characters. `scale` (1 to 8, default 1) multiplies the size: at 2 a character cell is 8 x 12. The font has the printable ASCII characters, 32 to 126. Lowercase draws as uppercase, anything else draws as `?`. `\n` starts a new line. |
 | `btn(b)` | True while button `b` is held |
 | `btnp(b)` | True only on the frame button `b` went down |
 | `sfx(n, ch)` | Play sound `n` on channel `ch` (0-3, default 0), replacing what that channel was playing |
-| `rnd(n)` | Random integer from 0 to `n - 1`. With no argument, a float from 0 up to 1. The seed is fixed, so every run is the same. |
+| `rnd(n)` | Random integer from 0 to `n - 1`. With no argument, a float from 0 up to 1. The generator is reseeded on the frame the player first presses a button, so each play differs, and the same input on the same frames always gives the same run. Numbers drawn before that first press are the same every time. |
+| `trace(...)` | Write the values to the developer's log. Players never see it. |
 
 Buttons: 0 left, 1 right, 2 up, 3 down, 4 A, 5 B.
 
-From the Lua standard library only `math`, `string` and `table` are present, plus the basic functions (`pairs`, `ipairs`, `type`, `tostring`, `tonumber`, `select`, `error`, `assert`, `setmetatable`, and so on). `math.random` is replaced by the seeded `rnd` generator. There is no `io`, `os`, `require`, `load`, `dofile`, `print`, `pcall` or `xpcall`. An error always stops the game.
+From the Lua standard library only `math`, `string` and `table` are present, plus the basic functions (`pairs`, `ipairs`, `type`, `tostring`, `tonumber`, `select`, `error`, `assert`, `setmetatable`, and so on). `math.random` is replaced by the seeded `rnd` generator. There is no `io`, `os`, `require`, `load`, `dofile`, `print`, `pcall` or `xpcall`. An error always stops the game. The line number in an error message counts from the first line of the cart file.
 
 ## Pause
 

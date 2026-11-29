@@ -19,7 +19,8 @@ Pause and mute are the console's job. Do not build them.
 
 - **Six buttons, nothing else.** D-pad, A and B. There is no mouse, no touch position and no keyboard. If the idea needs aiming, redesign it: aim along the last direction moved, auto-aim at the nearest target, or rotate with left and right.
 - **No delta time.** `update()` runs exactly 60 times a second. Move things by a fixed amount per frame. Count time in frames.
-- **160 x 144 pixels, 16 colors.** Sprites are 8 x 8. Text is 4 x 6 per character, 40 characters across. Design for that size; do not shrink a big design.
+- **160 x 144 pixels, 16 colors.** Sprites are 8 x 8. Text is 4 x 6 per character, 40 characters across; `text` takes a scale for titles. Design for that size; do not shrink a big design.
+- **Random numbers repeat until the first button press.** Do not decide the level layout on the title screen; decide it when play starts.
 - **The whole cart is under 65,536 bytes.** Small and complete beats big and broken.
 - **An error stops the game.** There is no `pcall`. Do not index `nil`; do not call `spr` or `sfx` with an id the cart does not define.
 
@@ -59,19 +60,43 @@ Use a different channel (0-3) for sounds that should overlap.
 
 ## Check your work
 
-You can see your game. Use it.
+You can see your game, read values out of it and play it with a script. Use all three.
 
 ```
 ./target/release/dram check carts/NAME.dram
 ./target/release/dram shot carts/NAME.dram --frames 300 --input 30:a,31:-,60:r,120:ra -o shots/NAME.png
+./target/release/dram shot carts/NAME.dram --frames 3600 --bot shots/NAME-bot.lua --at 60,600,1800 -o shots/NAME.png
 ```
 
-`check` validates the cart and runs the script and `init()`. `shot` runs headless with scripted input (`FRAME:BUTTONS`, buttons held from that frame on; `l r u d a b`, `-` for none), saves the screen, and exits non-zero on a script error. Open the PNG and look at it.
+`check` validates the cart, runs 60 frames with no input, and describes each sound: its length, peak level and rough pitch at the start and end. You cannot hear the sounds, so read those lines. A collect sound should be short and rise; a lose sound should fall.
+
+`shot` runs headless, saves the last screen and exits non-zero on a script error. It prints every `trace()` line with its frame, and ends with how many times each sound played. A sound at `x0` after a long run is a sound the game never reaches.
+
+- `--frames N` runs `update()` N times. Frames count from 0.
+- `--input 30:a,31:-` holds A during frame 30 only, so `btnp(4)` is true in the 31st `update()`. Letters are `l r u d a b`; `-` is nothing held.
+- `--at 60,600` also saves `NAME-60.png` and `NAME-600.png`, the screen after that many frames.
+- `--wav FILE` saves the sound of the run for a person to listen to.
+- `--bot FILE` plays the game for you. The file is Lua that runs inside the cart. Each frame `shot` calls its `bot(frame)` and holds the buttons in the string it returns, such as `"ra"`. If it returns nil, `--input` applies.
+
+The bot sees the cart's globals but not its locals. To let a bot play well enough to reach the win screen, keep the few values it needs in globals. It can also set them, which is the quick way to test a late level:
+
+```lua
+-- shots/NAME-bot.lua: follow the ball, press A when a new ball is waiting
+function bot(f)
+  if f == 0 then level = 5 end          -- jump to the last level
+  if state ~= "play" then return f % 30 == 0 and "a" or "" end
+  if ball_x < paddle_x then return "l" elseif ball_x > paddle_x + 16 then return "r" end
+  return ""
+end
+```
+
+Do not call `rnd` in a bot; it would change the game's random numbers.
 
 Before you deliver:
 
-- `check` passes.
+- `check` passes and every sound reads the way you meant it.
 - A shot of the title screen reads well.
 - A shot taken during play, with input, shows the game working.
-- A long run (`--frames 3600` with some input) ends without a script error.
-- You have looked at a shot of the end screen, or traced by hand how the game reaches it.
+- A long run (`--frames 3600` with a bot or some input) ends without a script error.
+- You have looked at a shot of the lose screen and, if the game has one, the win screen, reached on the real cart with a bot.
+- Every sound has played at least once across your runs.

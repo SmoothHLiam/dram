@@ -19,7 +19,31 @@
 - Nine of nine carts were delivered and none needed a second attempt.
 - No cart hit the size, CPU or memory limit. The largest uses 26% of the 64 KB cap.
 - The tools threw no errors. Two agents wrote a script bug (a nil compare, an index at frame 0); `shot` caught both.
-- Whether the games are fun, fair or better than the HTML versions is not known. No human has played them and no agent heard any sound.
+- No agent heard any sound.
+
+## Verdict
+
+2026-11-28, one player, all nine pairs: every Dram cart worked and played like its HTML original, and the player preferred the Dram versions. The player notes a liking for 8-bit games, so the preference is one person's taste; the result that counts is nine of nine working. **Go.**
+
+## What changed in v1.0
+
+Done after the verdict. The nine carts were not rewritten; all still pass `check` and 7,200 frames of bot input.
+
+| Finding | Change |
+| --- | --- |
+| No circle primitive | `circ(x, y, r, c, fill)` |
+| No big text | `scale` argument on `text` |
+| Every run identical | `rnd` reseeds on the first button press |
+| No way to read a value out | `trace()`, printed by `shot` with the frame |
+| Scripted input cannot react | `shot --bot FILE`: Lua that reads the cart's globals and returns buttons |
+| `shot` saves only the last frame | `shot --at N,N` |
+| Sound cannot be inspected | `check` describes each sound, `shot` counts plays, `shot --wav` for people |
+| `check` passed a cart that crashed in `update()` | `check` runs 60 frames |
+| Error printed after "wrote" | `shot` prints the error and its frame first |
+| Glyph list, `#` comments, line numbers, input frames | Documented |
+| `hello.dram` named keyboard keys | Fixed |
+
+Left out: `sfx` volume and pitch, larger sprites, clipping, palette steps. Three agents or fewer asked for each. `M` still reads like `N`; a 3-wide font cannot fix it.
 
 ## What the agents struggled with
 
