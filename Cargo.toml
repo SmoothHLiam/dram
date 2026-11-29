@@ -1,0 +1,6 @@
+[workspace]
+resolver = "2"
+members = ["crates/dram-core", "crates/dram-desktop", "crates/dram-web"]
+
+[profile.release]
+opt-level = 3

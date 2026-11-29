@@ -1,0 +1,427 @@
+dram 1
+title: AEGIS
+author: Claude
+model: claude-fable-5-2
+--- prompt
+Make a bullet-parry arena game. The twist: No gun — your rotating shield is your only weapon. Parry incoming bullets to fire them back into the turrets that shot them; chain parries to charge an AEGIS Burst that reflects every bullet at once.
+--- sprites
+# 0 core
+..cddc..
+.cd44dc.
+cd4dd4dc
+d4d44d4d
+d4d44d4d
+cd4dd4dc
+.cd44dc.
+..cddc..
+# 1 turret normal
+.222222.
+25666652
+26566562
+26655662
+26655662
+26566562
+25666652
+.222222.
+# 2 turret fast
+...77...
+..7887..
+.778877.
+77844877
+77844877
+.778877.
+..7887..
+...77...
+# 3 turret heavy
+e2e22e2e
+2eeffee2
+eef55fee
+2f5ff5f2
+2f5ff5f2
+eef55fee
+2eeffee2
+e2e22e2e
+# 4 heart
+........
+.66.66..
+6f66666.
+6666666.
+.66666..
+..666...
+...6....
+........
+# 5 empty heart
+........
+.22.22..
+2..2..2.
+2.....2.
+.2...2..
+..2.2...
+...2....
+........
+--- sounds
+# 0 parry
+0,0,0.08,0.3,0.2,0.6,0,0.2,0,0,0,0,0,0.5,0,0,0,0,1,0,0,0,0
+# 1 turret hit
+3,0,0.1,0.2,0.2,0.3,0,-0.2,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 2 turret explode
+3,0,0.25,0.4,0.45,0.12,0,-0.1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 3 core damage
+1,0,0.15,0.2,0.3,0.2,0,-0.3,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 4 confirm
+0,0,0.05,0.45,0.35,0.55,0,0,0,0,0,0.4,0.55,0,0,0,0,0,1,0,0,0,0
+# 5 aegis burst
+2,0,0.3,0.5,0.5,0.25,0,0.3,0,0.3,0.5,0,0,0,0,0,0,0,1,0,0,0,0
+# 6 win
+0,0,0.3,0.4,0.5,0.45,0,0,0,0,0,0.5,0.6,0.5,0,0,0,0,1,0,0,0,0
+# 7 lose
+1,0,0.3,0,0.5,0.3,0,-0.25,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 8 turret fire
+0,0,0.05,0,0.12,0.25,0,-0.2,0,0,0,0,0,0.5,0,0,0,0,1,0,0,0,0
+# 9 aegis ready
+0,0,0.1,0.5,0.3,0.5,0,0.15,0,0,0,0.3,0.5,0.5,0,0,0,0,1,0,0,0,0
+--- code
+local CX, CY, R = 80, 74, 56
+local MAXHP, NEED = 4, 6
+local ARC, SHR = 0.65, 14          -- shield half-width (radians) and radius
+-- one letter per turret: n normal, f fast, h heavy (3-round bursts)
+local WAVES = {"nn", "nnn", "nnnf", "nfnf", "nnnnh", "fhffh", "nfnhfn", "hnhfhnf"}
+local TYPES = {
+  n = {s = 1, hp = 2, cd = 150, spd = 0.6, c = 6},
+  f = {s = 2, hp = 2, cd = 105, spd = 1.0, c = 7},
+  h = {s = 3, hp = 4, cd = 210, spd = 0.5, c = 15},
+}
+local BIG = {
+  {"01110", "10001", "11111", "10001", "10001"},
+  {"11111", "10000", "11110", "10000", "11111"},
+  {"01111", "10000", "10111", "10001", "01111"},
+  {"11111", "00100", "00100", "00100", "11111"},
+  {"01111", "10000", "01110", "00001", "11110"},
+}
+local cos, sin, pi = math.cos, math.sin, math.pi
+
+local state, t = "title", 0
+local ang, hp, score, chain, best, charge, wave, orbit = 0, 0, 0, 0, 0, 0, 1, 0
+local turrets, bullets, parts, pops = {}, {}, {}, {}
+local shake, banner, ring, flash = 0, 0, 0, 0
+
+local function burstp(x, y, n, c, sp)
+  for _ = 1, n do
+    local a, v = rnd() * 6.283, (0.3 + rnd()) * sp
+    parts[#parts + 1] = {x = x, y = y, vx = cos(a) * v, vy = sin(a) * v, life = 12 + rnd(14), c = c}
+  end
+end
+
+local function pop(s, x, y, c)
+  pops[#pops + 1] = {s = s, x = x - #s * 2, y = y, c = c, life = 40}
+end
+
+local function tpos(tu) return CX + cos(tu.a) * R, CY + sin(tu.a) * R end
+
+local function start_wave(w)
+  wave, turrets, banner = w, {}, 90
+  local s = WAVES[w]
+  local off = rnd() * 6.283
+  for i = 1, #s do
+    local T = TYPES[s:sub(i, i)]
+    turrets[i] = {a = off + (i - 1) * 6.283 / #s, k = T, hp = T.hp, cd = 30 + i * 35, b = 0, hit = 0}
+  end
+  orbit = (w >= 4 and w % 2 == 0) and (w % 4 == 0 and 0.004 or -0.004) or 0
+end
+
+local function start()
+  ang, hp, score, chain, best, charge = -pi / 2, MAXHP, 0, 0, 0, 0
+  bullets, parts, pops = {}, {}, {}
+  shake, ring, flash = 0, 0, 0
+  state, t = "play", 0
+  start_wave(1)
+end
+
+local function finish(s, snd)
+  state, t = s, 0
+  sfx(snd, 2)
+end
+
+-- turn an enemy bullet into ours, aimed at the turret that shot it
+local function parry(b, free)
+  b.ref = true
+  b.vx, b.vy = -b.vx * 4, -b.vy * 4
+  burstp(b.x, b.y, 6, 13, 1.2)
+  if free then score = score + 10 return end
+  chain = chain + 1
+  if chain > best then best = chain end
+  score = score + 10 * chain
+  pop("+" .. 10 * chain, b.x, b.y - 8, 4)
+  sfx(0, 0)
+  if charge < NEED then
+    charge = charge + 1
+    if charge == NEED then
+      sfx(9, 3)
+      pop("AEGIS READY!", CX, CY - 24, 8)
+    end
+  end
+end
+
+local function aegis()
+  for _, b in ipairs(bullets) do
+    if not b.ref then parry(b, true) end
+  end
+  charge, ring, shake = 0, 1, 12
+  sfx(5, 2)
+  pop("AEGIS BURST!", CX, CY - 24, 8)
+end
+
+local function hurt(b)
+  hp, chain = hp - 1, 0
+  if charge < NEED then charge = 0 end
+  shake, flash = 10, 8
+  burstp(b.x, b.y, 14, 6, 1.5)
+  if hp <= 0 then
+    burstp(CX, CY, 60, 13, 2.5)
+    finish("over", 7)
+  else
+    sfx(3, 2)
+  end
+end
+
+local function damage(tu, i)
+  local x, y = tpos(tu)
+  tu.hp, tu.hit = tu.hp - 1, 6
+  if tu.hp > 0 then
+    burstp(x, y, 8, 8, 1.2)
+    sfx(1, 1)
+    return
+  end
+  table.remove(turrets, i)
+  burstp(x, y, 30, tu.k.c, 2)
+  burstp(x, y, 12, 8, 1.2)
+  shake = 8
+  sfx(2, 1)
+  score = score + 100 * wave
+  pop("+" .. 100 * wave, x, y - 10, 8)
+  if #turrets > 0 then return end
+  -- wave cleared: leftover enemy shots fizzle
+  for j = #bullets, 1, -1 do
+    local b = bullets[j]
+    if not b.ref then
+      burstp(b.x, b.y, 4, 2, 0.8)
+      table.remove(bullets, j)
+    end
+  end
+  if wave == #WAVES then
+    finish("win", 6)
+  else
+    if hp < MAXHP then hp = hp + 1 end
+    start_wave(wave + 1)
+  end
+end
+
+local function fire(tu)
+  local x, y = tpos(tu)
+  local T = tu.k
+  bullets[#bullets + 1] = {x = x, y = y, vx = -cos(tu.a) * T.spd, vy = -sin(tu.a) * T.spd, src = tu, c = T.c}
+  sfx(8, 3)
+end
+
+local function play_update()
+  if btn(0) then ang = ang - 0.09 end
+  if btn(1) then ang = ang + 0.09 end
+  if btnp(5) then ang = ang + pi end
+  if btnp(4) and charge >= NEED then aegis() end
+
+  if banner > 0 then
+    banner = banner - 1
+  else
+    local rate = math.max(0.6, 1 - wave * 0.04)
+    for _, tu in ipairs(turrets) do
+      tu.a = tu.a + orbit
+      tu.cd = tu.cd - 1
+      if tu.cd <= 0 then
+        fire(tu)
+        tu.b = tu.b + 1
+        if tu.k == TYPES.h and tu.b < 3 then
+          tu.cd = 14
+        else
+          tu.b, tu.cd = 0, tu.k.cd * rate + rnd(30)
+        end
+      end
+    end
+  end
+
+  for i = #bullets, 1, -1 do
+    local b = bullets[i]
+    if b.ref then
+      if b.src.hp > 0 then          -- home on the turret that fired it
+        local tx, ty = tpos(b.src)
+        local dx, dy = tx - b.x, ty - b.y
+        local d = math.sqrt(dx * dx + dy * dy) + 0.001
+        b.vx, b.vy = dx / d * 2.5, dy / d * 2.5
+      end
+      b.x, b.y = b.x + b.vx, b.y + b.vy
+      local gone = b.x < -4 or b.x > 164 or b.y < -4 or b.y > 148
+      for j = #turrets, 1, -1 do
+        local tx, ty = tpos(turrets[j])
+        if math.abs(tx - b.x) < 6 and math.abs(ty - b.y) < 6 then
+          gone = true
+          damage(turrets[j], j)
+          break
+        end
+      end
+      if state ~= "play" then return end
+      if gone then table.remove(bullets, i) end
+    else
+      b.x, b.y = b.x + b.vx, b.y + b.vy
+      local dx, dy = b.x - CX, b.y - CY
+      local d = math.sqrt(dx * dx + dy * dy)
+      if d <= SHR then
+        local da = (math.atan(dy, dx) - ang + pi) % (2 * pi) - pi
+        if math.abs(da) < ARC then
+          parry(b)
+        elseif d <= 5 then
+          table.remove(bullets, i)
+          hurt(b)
+          if state ~= "play" then return end
+        end
+      end
+    end
+  end
+end
+
+function update()
+  t = t + 1
+  if shake > 0 then shake = shake - 1 end
+  if flash > 0 then flash = flash - 1 end
+  if ring > 0 then ring = ring + 4 if ring > 100 then ring = 0 end end
+  for i = #parts, 1, -1 do
+    local p = parts[i]
+    p.x, p.y, p.life = p.x + p.vx, p.y + p.vy, p.life - 1
+    if p.life <= 0 then table.remove(parts, i) end
+  end
+  for i = #pops, 1, -1 do
+    local p = pops[i]
+    p.y, p.life = p.y - 0.4, p.life - 1
+    if p.life <= 0 then table.remove(pops, i) end
+  end
+  if state == "title" then
+    ang = ang + 0.05
+    if btnp(4) then sfx(4, 0) start() end
+  elseif state == "play" then
+    play_update()
+  elseif t > 40 then
+    if btnp(4) then sfx(4, 0) start()
+    elseif btnp(5) then sfx(4, 0) state, t = "title", 0 end
+  end
+end
+
+local function ctext(s, y, c) text(s, 80 - #s * 2, y, c) end
+
+local function circ(x, y, r, c, step)
+  for a = 0, 6.283, step do pix(x + cos(a) * r, y + sin(a) * r, c) end
+end
+
+local function shield(x, y, c)
+  for r = SHR - 2, SHR do
+    local px, py
+    for a = ang - ARC, ang + ARC + 0.01, ARC / 4 do
+      local nx, ny = x + cos(a) * r, y + sin(a) * r
+      if px then line(px, py, nx, ny, r == SHR and 4 or c) end
+      px, py = nx, ny
+    end
+  end
+end
+
+local function world()
+  local ox, oy = 0, 0
+  if shake > 0 then ox, oy = rnd(3) - 1, rnd(3) - 1 end
+  circ(CX + ox, CY + oy, R, 1, 0.07)
+  circ(CX + ox, CY + oy, 30, 1, 0.26)
+  if ring > 0 then
+    circ(CX + ox, CY + oy, ring, 8, 0.03)
+    circ(CX + ox, CY + oy, ring - 3, 4, 0.05)
+  end
+  for _, tu in ipairs(turrets) do
+    local x, y = tpos(tu)
+    x, y = x - 4 + ox, y - 4 + oy
+    spr(tu.k.s, x, y)
+    if tu.hit > 0 then
+      tu.hit = tu.hit - 1
+      rect(x, y, 8, 8, 4, true)
+    elseif banner == 0 and tu.cd < 25 and tu.cd % 6 < 3 then
+      rect(x - 2, y - 2, 12, 12, 4)       -- about to fire
+    end
+    for i = 1, tu.hp do pix(x + i * 2 - 1, y - 2, 11) end
+  end
+  if hp > 0 then
+    spr(0, CX - 4 + ox, CY - 4 + oy)
+    shield(CX + ox, CY + oy, (charge >= NEED and t % 8 < 4) and 8 or 13)
+  end
+  for _, b in ipairs(bullets) do
+    rect(b.x - 1 + ox, b.y - 1 + oy, 3, 3, b.ref and 13 or b.c, true)
+    pix(b.x + ox, b.y + oy, 4)
+  end
+  for _, p in ipairs(parts) do pix(p.x + ox, p.y + oy, p.c) end
+  for _, p in ipairs(pops) do text(p.s, p.x, p.y, p.c) end
+end
+
+local function hud()
+  rect(0, 0, 160, 9, 1, true)
+  text("SCORE " .. score, 2, 2, 4)
+  text("WAVE " .. wave .. "/" .. #WAVES, 66, 2, 3)
+  for i = 1, MAXHP do spr(i <= hp and 4 or 5, 151 - (MAXHP - i) * 8, 1) end
+  rect(0, 135, 160, 9, 1, true)
+  local full = charge >= NEED
+  text("AEGIS", 2, 137, full and 8 or 3)
+  rect(24, 136, 50, 7, 3)
+  rect(25, 137, 48 * charge // NEED, 5, (full and t % 8 < 4) and 4 or 8, true)
+  if full then text("PRESS A!", 78, 137, t % 16 < 8 and 8 or 4) end
+  local s = "CHAIN X" .. chain
+  text(s, 158 - #s * 4, 137, chain > 0 and 13 or 2)
+  if flash > 0 then rect(0, 9, 160, 126, 6) rect(1, 10, 158, 124, 6) end
+  if banner > 0 and state == "play" then
+    ctext("WAVE " .. wave, CY - 30, 4)
+    ctext(wave == 1 and "PARRY THEIR SHOTS!" or "CORE REPAIRED +1", CY + 22, 3)
+  end
+end
+
+local function title()
+  for i, L in ipairs(BIG) do
+    for y, row in ipairs(L) do
+      for x = 1, 5 do
+        if row:sub(x, x) == "1" then
+          rect(-6 + i * 24 + x * 4, 8 + y * 4, 4, 4, 12, true)
+          rect(-6 + i * 24 + x * 4, 8 + y * 4, 3, 3, 13, true)
+        end
+      end
+    end
+  end
+  ctext("NO GUN. YOUR SHIELD IS THE WEAPON.", 38, 8)
+  ctext("PARRY BULLETS BACK INTO THE TURRETS", 46, 3)
+  ctext("CHAIN PARRIES TO CHARGE THE BURST", 54, 3)
+  spr(0, 76, 74)
+  shield(80, 78, 13)
+  spr(1, 28, 74) spr(2, 124, 74)
+  rect(96 + t % 24, 77, 3, 3, 7, true)
+  rect(60 - t * 2 % 24, 77, 3, 3, 13, true)
+  ctext("LEFT/RIGHT  ROTATE SHIELD", 100, 4)
+  ctext("B  FLIP SHIELD AROUND", 108, 4)
+  ctext("A  AEGIS BURST WHEN CHARGED", 116, 4)
+  if t % 40 < 26 then ctext("PRESS A", 130, 8) end
+end
+
+local function ending(win)
+  rect(24, 44, 112, 62, 0, true)
+  rect(24, 44, 112, 62, win and 8 or 6)
+  ctext(win and "ARENA CLEARED!" or "CORE DESTROYED", 50, win and 8 or 6)
+  ctext("SCORE " .. score, 62, 4)
+  ctext(win and "ALL 8 WAVES PARRIED" or ("REACHED WAVE " .. wave .. "/" .. #WAVES), 70, 3)
+  ctext("BEST CHAIN X" .. best, 78, 13)
+  if t > 40 then ctext("A RETRY    B TITLE", 94, t % 40 < 26 and 4 or 2) end
+end
+
+function draw()
+  cls(0)
+  if state == "title" then title() return end
+  world()
+  hud()
+  if state ~= "play" then ending(state == "win") end
+end

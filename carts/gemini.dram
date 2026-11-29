@@ -1,0 +1,296 @@
+dram 1
+title: Gemini
+author: Claude
+model: claude-fable-5-2
+--- prompt
+Make a mirror snake game. The twist: Mirror control — steer two snakes with one set of controls; Left/Right are flipped, so the amber twin reflects the cyan one across the seam. Feed both, crash neither.
+--- sprites
+# 0 cyan food
+........
+...44...
+..4ddd..
+.4ddddd.
+.dddddc.
+..dddc..
+...cc...
+........
+# 1 amber food
+........
+...44...
+..4888..
+.488887.
+.888877.
+..8877..
+...77...
+........
+# 2 block
+........
+.332222.
+.322221.
+.322221.
+.322221.
+.322221.
+.211111.
+........
+--- sounds
+# 0 turn
+0,0,0.02,0,0.08,0.45,0,0,0,0,0,0,0,0.5,0,0,0,0,1,0,0,0,0
+# 1 eat cyan
+0,0,0.05,0.45,0.3,0.6,0,0,0,0,0,0.4,0.55,0,0,0,0,0,1,0,0,0,0
+# 2 eat amber
+0,0,0.05,0.45,0.3,0.45,0,0,0,0,0,0.4,0.55,0,0,0,0,0,1,0,0,0,0
+# 3 crash
+3,0,0.2,0.3,0.4,0.15,0,-0.1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 4 lose
+1,0,0.3,0,0.5,0.3,0,-0.25,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 5 confirm
+0,0,0.1,0.3,0.25,0.5,0,0.2,0,0,0,0.3,0.6,0.5,0,0,0,0,1,0,0,0,0
+# 6 hunger warning
+0,0,0.06,0,0.1,0.25,0,0,0,0,0,0,0,0.5,0,0,0,0,1,0,0,0,0
+# 7 twin bonus
+2,0,0.1,0.5,0.4,0.5,0,0.15,0,0,0,0.5,0.5,0,0,0,0,0,1,0,0,0,0
+--- code
+local W, H, CS, OY = 13, 22, 6, 11
+local OX = {1, 81}
+local HMAX = 99            -- steps a snake survives without food
+local NAME = {"CYAN", "AMBER"}
+local COL = {{13, 12, 4}, {7, 9, 8}}  -- body, body alt, head
+local state, t, best = "title", 0, 0
+local score, stepn, stept, dx, dy, queue, snakes, blocks, nblocks
+local parts, pops, shake, deadt = {}, {}, 0, 0
+
+local function ctext(s, y, c) text(s, 80 - #s * 2, y, c) end
+
+local function burst(x, y, c, n)
+  for i = 1, n do
+    parts[#parts + 1] = {x, y, rnd() * 3 - 1.5, rnd() * 3 - 1.5, 15 + rnd(15), c}
+  end
+end
+
+local function free(s, x, y)
+  for _, c in ipairs(s.body) do if c[1] == x and c[2] == y then return false end end
+  for _, c in ipairs(blocks[s.b]) do if c[1] == x and c[2] == y then return false end end
+  return not (s.fx == x and s.fy == y)
+end
+
+local function place_food(s)
+  local x, y
+  repeat x, y = rnd(W), rnd(H) until free(s, x, y)
+  s.fx, s.fy = x, y
+end
+
+local function add_block()
+  local s = snakes[nblocks % 2 + 1]
+  nblocks = nblocks + 1
+  local h = s.body[1]
+  for i = 1, 50 do
+    local x, y = rnd(W), rnd(H)
+    if free(s, x, y) and math.abs(x - h[1]) + math.abs(y - h[2]) >= 5 then
+      table.insert(blocks[s.b], {x, y})
+      burst(OX[s.b] + x * CS + 3, OY + y * CS + 3, 3, 8)
+      return
+    end
+  end
+end
+
+local function start()
+  score, stepn, stept, dx, dy, queue = 0, 0, 0, 0, -1, {}
+  blocks, nblocks, parts, pops, shake = {{}, {}}, 0, {}, {}, 0
+  snakes = {}
+  for b = 1, 2 do
+    local s = {b = b, m = b == 1 and 1 or -1, body = {{6, 16}, {6, 17}, {6, 18}},
+      hun = HMAX, grow = 0, last = -99}
+    snakes[b] = s
+    place_food(s)
+  end
+  state = "play"
+  sfx(5, 0)
+end
+
+local function eat(s)
+  local px, py = OX[s.b] + s.fx * CS + 3, OY + s.fy * CS + 3
+  s.grow, s.hun = s.grow + 1, HMAX
+  score = score + 1
+  local msg, c = "+1", 11
+  if stepn - snakes[3 - s.b].last <= 8 then  -- both fed close together
+    score = score + 3
+    msg, c = "TWIN +4", 15
+    sfx(7, 3)
+  end
+  s.last = stepn
+  pops[#pops + 1] = {msg, px - #msg * 2, py - 6, 40, c}
+  burst(px, py, COL[s.b][1], 12)
+  sfx(s.b, 1)
+  shake = 3
+  place_food(s)
+  while score // 6 > nblocks do add_block() end
+end
+
+local function die()
+  state, deadt, shake = "dead", 80, 12
+  sfx(3, 0)
+  for _, s in ipairs(snakes) do
+    if s.dead then
+      local h = s.body[1]
+      burst(OX[s.b] + h[1] * CS + 3, OY + h[2] * CS + 3, COL[s.b][1], 40)
+    end
+  end
+end
+
+local function step()
+  if #queue > 0 then dx, dy = table.unpack(table.remove(queue, 1)) end
+  stepn = stepn + 1
+  local bad = false
+  for _, s in ipairs(snakes) do
+    local h = s.body[1]
+    local nx, ny = h[1] + dx * s.m, h[2] + dy   -- the mirror: amber flips left/right
+    s.nx, s.ny = nx, ny
+    if nx < 0 or nx >= W or ny < 0 or ny >= H then s.dead = "HIT THE WALL" end
+    for _, c in ipairs(blocks[s.b]) do
+      if c[1] == nx and c[2] == ny then s.dead = "HIT A BLOCK" end
+    end
+    for i = 1, #s.body - (s.grow > 0 and 0 or 1) do
+      if s.body[i][1] == nx and s.body[i][2] == ny then s.dead = "BIT ITSELF" end
+    end
+    bad = bad or s.dead
+  end
+  if bad then return die() end
+  for _, s in ipairs(snakes) do
+    table.insert(s.body, 1, {s.nx, s.ny})
+    if s.grow > 0 then s.grow = s.grow - 1 else table.remove(s.body) end
+    if s.nx == s.fx and s.ny == s.fy then
+      eat(s)
+    else
+      s.hun = s.hun - 1
+      if s.hun == 24 or s.hun == 12 then sfx(6, 2) end
+      if s.hun <= 0 then s.dead = "STARVED" bad = true end
+    end
+  end
+  if bad then die() end
+end
+
+local DIRS = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}
+local function play_update()
+  for b = 0, 3 do
+    if btnp(b) and #queue < 2 then
+      local d = DIRS[b + 1]
+      local l = queue[#queue] or {dx, dy}
+      if d[1] ~= l[1] and d[1] ~= -l[1] or d[2] ~= l[2] and d[2] ~= -l[2] then
+        queue[#queue + 1] = d
+        sfx(0, 0)
+      end
+    end
+  end
+  stept = stept + 1
+  if stept >= math.max(5, 10 - score // 8) then stept = 0 step() end
+end
+
+function update()
+  t = t + 1
+  if shake > 0 then shake = shake - 1 end
+  for i = #parts, 1, -1 do
+    local p = parts[i]
+    p[1], p[2], p[5] = p[1] + p[3], p[2] + p[4], p[5] - 1
+    if p[5] <= 0 then table.remove(parts, i) end
+  end
+  for i = #pops, 1, -1 do
+    local p = pops[i]
+    p[3], p[4] = p[3] - 0.3, p[4] - 1
+    if p[4] <= 0 then table.remove(pops, i) end
+  end
+  if state == "title" then
+    if btnp(4) then start() end
+  elseif state == "play" then
+    play_update()
+  elseif state == "dead" then
+    deadt = deadt - 1
+    if deadt == 45 then sfx(4, 1) end
+    if deadt <= 0 then state = "over" best = math.max(best, score) end
+  else
+    if btnp(4) then start() elseif btnp(5) then state = "title" sfx(5, 0) end
+  end
+end
+
+local function draw_bar(x, s)
+  local w = math.max(0, s.hun * 40 // HMAX)
+  local c = COL[s.b][1]
+  if s.hun < 25 and t // 8 % 2 == 0 then c = 6 end
+  rect(x, 2, 42, 6, 2)
+  rect(x + 1, 3, w, 4, c, true)
+end
+
+local function draw_world()
+  local sx, sy = 0, 0
+  if shake > 0 then sx, sy = rnd(3) - 1, rnd(3) - 1 end
+  cls(0)
+  for b = 1, 2 do
+    local s, ox = snakes[b], OX[b] + sx
+    local oy = OY + sy
+    for y = 0, H - 1 do for x = 0, W - 1 do pix(ox + x * CS + 3, oy + y * CS + 3, 1) end end
+    for _, c in ipairs(blocks[b]) do spr(2, ox + c[1] * CS - 1, oy + c[2] * CS - 1) end
+    spr(b - 1, ox + s.fx * CS - 1, oy + s.fy * CS - 1 - t // 20 % 2)
+    if not (s.dead and state == "dead" and t // 5 % 2 == 0) then
+      for i = #s.body, 1, -1 do
+        local c = s.body[i]
+        local x, y = ox + c[1] * CS, oy + c[2] * CS
+        rect(x, y, CS, CS, COL[b][i == 1 and 3 or i % 2 + 1], true)
+        if i == 1 then pix(x + 1, y + 2, 0) pix(x + 4, y + 2, 0) end
+      end
+    end
+  end
+  rect(79 + sx, OY, 2, 133, 14, true)  -- the seam
+  for y = OY + (t // 4 % 8), 143, 8 do rect(79 + sx, y, 2, 2, 15, true) end
+  for _, p in ipairs(parts) do pix(p[1] + sx, p[2] + sy, p[6]) end
+  for _, p in ipairs(pops) do text(p[1], math.max(1, math.min(159 - #p[1] * 4, p[2])), p[3], p[5]) end
+  rect(0, 0, 160, 10, 1, true)
+  draw_bar(2, snakes[1])
+  draw_bar(116, snakes[2])
+  ctext(tostring(score), 3, 4)
+end
+
+local BIG = {G = "111100101101111", E = "111100110100111", M = "101111111101101",
+  I = "111010010010111", N = "110101101101101"}
+local function big(s, x, y, k)
+  for i = 1, #s do
+    local g = BIG[s:sub(i, i)]
+    for j = 0, 14 do
+      if g:sub(j + 1, j + 1) == "1" then
+        rect(x + (i - 1) * 4 * k + j % 3 * k, y + j // 3 * k, k, k, i <= #s / 2 and 13 or 7, true)
+      end
+    end
+  end
+end
+
+function draw()
+  if state == "title" then
+    cls(0)
+    rect(79, 0, 2, 74, 14, true)
+    big("GEMINI", 22, 12, 5)
+    ctext("A MIRROR SNAKE", 44, 4)
+    for i = 0, 7 do  -- twin snakes, reflected across the seam
+      local x = 40 + math.cos(t / 30 + i * 0.4) * 24
+      local y = 62 + math.sin(t / 15 + i * 0.4) * 5
+      rect(x, y, 5, 5, i == 7 and 4 or 13, true)
+      rect(155 - x, y, 5, 5, i == 7 and 8 or 7, true)
+    end
+    ctext("ONE D-PAD STEERS BOTH SNAKES.", 78, 3)
+    ctext("LEFT/RIGHT FLIP FOR THE AMBER TWIN.", 86, 8)
+    ctext("FEED BOTH BEFORE THEIR BARS RUN OUT", 98, 3)
+    ctext("CRASH NEITHER", 106, 3)
+    ctext("D-PAD: STEER", 118, 2)
+    if t // 30 % 2 == 0 then ctext("PRESS A", 131, 4) end
+    return
+  end
+  draw_world()
+  if state == "over" then
+    rect(18, 40, 124, 66, 0, true)
+    rect(18, 40, 124, 66, 14)
+    ctext("GAME OVER", 46, 6)
+    local y = 57
+    for b = 1, 2 do
+      if snakes[b].dead then ctext(NAME[b] .. " " .. snakes[b].dead, y, COL[b][1]) y = y + 8 end
+    end
+    ctext("SCORE " .. score .. "   BEST " .. best, 77, 4)
+    ctext("A: PLAY AGAIN   B: TITLE", 93, 3)
+  end
+end

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dram</title>
+<style>
+  body { margin: 0; background: #0b0b12; color: #a9adc1; font: 14px/1.5 ui-monospace, Menlo, monospace; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px; }
+  canvas { width: min(100%, 640px); aspect-ratio: 160 / 144; image-rendering: pixelated; background: #000; }
+  #pad { display: flex; justify-content: space-between; width: min(100%, 640px); touch-action: none; user-select: none; }
+  #pad div { display: grid; grid-template-columns: repeat(3, 48px); grid-auto-rows: 48px; gap: 4px; }
+  button { background: #2b2d42; color: #f4f4f4; border: 0; border-radius: 8px; font: inherit; }
+  button.down { background: #5c5f77; }
+  details, #error { width: min(100%, 640px); }
+  #error { color: #d1344b; white-space: pre-wrap; }
+  pre { white-space: pre-wrap; }
+</style>
+<h1 id="title">Dram</h1>
+<canvas id="screen" width="160" height="144" aria-label="Game screen"></canvas>
+<p id="error" role="alert"></p>
+<div id="pad">
+  <div>
+    <span></span><button data-b="4" aria-label="Up">&#9650;</button><span></span>
+    <button data-b="1" aria-label="Left">&#9664;</button><span></span><button data-b="2" aria-label="Right">&#9654;</button>
+    <span></span><button data-b="8" aria-label="Down">&#9660;</button><span></span>
+  </div>
+  <div>
+    <span></span><span></span><button data-b="16" aria-label="A">A</button>
+    <span></span><button data-b="32" aria-label="B">B</button><span></span>
+  </div>
+</div>
+<p>Arrows move, Z is A, X is B. <button id="pause" aria-pressed="false" style="padding:4px 12px">Pause (P)</button></p>
+<details><summary>The prompt that made this game</summary><pre id="prompt"></pre></details>
+<script src="dram-web.js"></script>
+<script>
+(async () => {
+  const $ = id => document.getElementById(id);
+  const fail = msg => { $('error').textContent = msg; };
+  const url = new URLSearchParams(location.search).get('cart') || 'carts/hello.dram';
+  let text;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(res.status);
+    text = await res.text();
+  } catch (e) { return fail(`Could not load ${url}: ${e.message}`); }
+
+  const M = await Dram();
+  const len = M.lengthBytesUTF8(text), ptr = M._malloc(len + 1);
+  M.stringToUTF8(text, ptr, len + 1);
+  const ok = M._dram_load(ptr, len);
+  M._free(ptr);
+  if (!ok) return fail(M.UTF8ToString(M._dram_error()));
+  $('title').textContent = document.title = (text.match(/^title:\s*(.*)$/m) || [, 'Dram'])[1];
+  $('prompt').textContent = (text.split('\n--- sprites')[0].split('--- prompt\n')[1] || '').trim();
+
+  let buttons = 0;
+  const keys = { ArrowLeft: 1, ArrowRight: 2, ArrowUp: 4, ArrowDown: 8, z: 16, Z: 16, x: 32, X: 32 };
+  addEventListener('keydown', e => { if (keys[e.key]) { buttons |= keys[e.key]; e.preventDefault(); } });
+  addEventListener('keyup', e => { buttons &= ~keys[e.key]; });
+  for (const b of document.querySelectorAll('#pad button')) {
+    const set = on => e => { e.preventDefault(); b.classList.toggle('down', on); buttons = on ? buttons | +b.dataset.b : buttons & ~b.dataset.b; };
+    b.addEventListener('pointerdown', set(true));
+    for (const up of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(up, set(false));
+    // keyboard and switch users: Space or Enter on a focused button is a press
+    b.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') set(true)(e); });
+    b.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') set(false)(e); });
+  }
+
+  // Pause belongs to the console, so no cart has to implement it.
+  let paused = false;
+  const togglePause = () => { paused = !paused; $('pause').setAttribute('aria-pressed', paused); $('pause').textContent = paused ? 'Resume (P)' : 'Pause (P)'; };
+  $('pause').addEventListener('click', togglePause);
+  addEventListener('keydown', e => { if (e.key === 'p' || e.key === 'P') togglePause(); });
+
+  // Browsers only allow sound after the first key or touch.
+  let audio = null, playAt = 0;
+  const wake = () => { audio = audio || new AudioContext({ sampleRate: 44100 }); audio.resume(); };
+  addEventListener('keydown', wake);
+  addEventListener('pointerdown', wake);
+  const SAMPLES = 735;
+  function playTick() {
+    if (!audio || audio.state !== 'running') return;
+    const p = M._dram_audio() >> 2, samples = M.HEAPF32.subarray(p, p + SAMPLES);
+    if (!samples.some(s => s !== 0)) return;
+    const buf = audio.createBuffer(1, SAMPLES, 44100);
+    buf.copyToChannel(samples, 0);
+    const src = audio.createBufferSource();
+    src.buffer = buf;
+    src.connect(audio.destination);
+    // schedule back to back; restart the clock 30 ms ahead after silence or a stall
+    if (playAt < audio.currentTime) playAt = audio.currentTime + 0.03;
+    src.start(playAt);
+    playAt += SAMPLES / 44100;
+  }
+
+  const ctx = $('screen').getContext('2d');
+  const image = ctx.createImageData(160, 144);
+  let last = performance.now(), owed = 0, shown = '';
+  function frame(now) {
+    // Fixed 60 Hz whatever the display rate; drop the backlog after a pause.
+    owed = paused ? 0 : Math.min(owed + (now - last) * 60 / 1000, 5);
+    last = now;
+    for (; owed >= 1; owed--) { M._dram_tick(buttons); playTick(); }
+    const p = M._dram_frame();
+    image.data.set(M.HEAPU8.subarray(p, p + 160 * 144 * 4));
+    ctx.putImageData(image, 0, 0);
+    const err = M.UTF8ToString(M._dram_error());
+    if (err !== shown) fail(shown = err);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</html>

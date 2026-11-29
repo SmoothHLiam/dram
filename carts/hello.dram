@@ -1,0 +1,62 @@
+dram 1
+title: Hello Dram
+author: Claude
+model: claude-fable-5-2
+--- prompt
+Write the first Dram cartridge by hand. A small creature walks around with the D-pad
+and collects a coin. A plays a jump sound and picking up the coin plays a coin sound.
+--- sprites
+# 0 creature
+..bbbb..
+.bbbbbb.
+bb4bb4bb
+bb0bb0bb
+bbbbbbbb
+bb6666bb
+.bbbbbb.
+.a....a.
+# 1 coin
+..8888..
+.878888.
+87888888
+87888888
+88888888
+88888878
+.888878.
+..8888..
+--- sounds
+# 0 jump
+0,0,0.15,0,0.25,0.35,0,0.25,0,0,0,0,0,0.5,0,0,0,0,1,0,0,0,0
+# 1 coin
+0,0,0.05,0.45,0.35,0.55,0,0,0,0,0,0.4,0.55,0,0,0,0,0,1,0,0,0,0
+--- code
+local x, y = 76, 68
+local cx, cy = 40, 40
+local score = 0
+local t = 0
+
+function update()
+  t = t + 1
+  if btn(0) then x = x - 1 end
+  if btn(1) then x = x + 1 end
+  if btn(2) then y = y - 1 end
+  if btn(3) then y = y + 1 end
+  x = math.max(0, math.min(152, x))
+  y = math.max(10, math.min(136, y))
+  if btnp(4) then sfx(0, 0) end
+  if math.abs(x - cx) < 7 and math.abs(y - cy) < 7 then
+    score = score + 1
+    sfx(1, 1)
+    cx, cy = rnd(19) * 8, 16 + rnd(15) * 8
+  end
+end
+
+function draw()
+  cls(1)
+  rect(0, 0, 160, 9, 12, true)
+  text("HELLO DRAM", 2, 2, 4)
+  text("COINS " .. score, 118, 2, 8)
+  spr(1, cx, cy + (t // 15) % 2)
+  spr(0, x, y, btn(0))
+  text("ARROWS MOVE  Z JUMP SOUND", 30, 136, 3)
+end

@@ -1,0 +1,317 @@
+dram 1
+title: Lumen
+author: Claude
+model: claude-fable-5-2
+--- prompt
+Make a top-down survival game in the dark. The twist: Light is life — a single meter is your sight, your ammo, and your health. It drains every second and every bolt you fire spends it; killing shades drops motes that refuel you. Keep feeding the light that keeps the dark out, or it goes out for good.
+--- sprites
+# 0 player
+..dddd..
+.dddddd.
+.d4f4fd.
+.dffffd.
+..cddc.8
+.cddddc8
+.cd..dc.
+.99..99.
+# 1 shade a
+..0000..
+.e0000e.
+e060060e
+e000000e
+e000000e
+e000000e
+e0e00e0e
+.e.ee.e.
+# 2 shade b
+..0000..
+.e0000e.
+e060060e
+e000000e
+e000000e
+e000000e
+ee0ee0ee
+e.e..e.e
+# 3 big shade
+.500005.
+50000005
+50600605
+50000005
+50066005
+50000005
+50500505
+5.5..5.5
+# 4 mote
+........
+...8....
+..848...
+.84448..
+..848...
+...8....
+........
+........
+--- sounds
+# 0 shoot
+0,0,0.1,0,0.2,0.6,0.2,-0.3,0,0,0,0,0,0.5,0,0,0,0,1,0,0,0,0
+# 1 hit shade
+3,0,0.12,0.3,0.3,0.2,0,-0.1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 2 collect mote
+0,0,0.05,0.45,0.3,0.6,0,0,0,0,0,0.4,0.55,0,0,0,0,0,1,0,0,0,0
+# 3 hurt
+3,0,0.25,0.4,0.45,0.08,0,-0.05,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 4 confirm
+0,0,0.1,0.3,0.3,0.4,0,0.15,0,0,0,0.3,0.6,0.5,0,0,0,0,1,0,0,0,0
+# 5 lose
+1,0,0.4,0,0.7,0.3,0,-0.2,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 6 win
+0,0,0.3,0.4,0.7,0.4,0,0.1,0,0,0,0.35,0.7,0.5,0,0,0,0,1,0,0,0,0
+# 7 low light warning
+2,0,0.05,0,0.1,0.25,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+--- code
+local DAWN, BOLT, MOTE, HURT = 7200, 3, 9, 15
+local state, t, best = "title", 0, 0
+local L, px, py, fx, fy, cd, shake, score, kills, time, spawn, won, endt
+local shades, bolts, motes, parts, pops
+local specks = {}
+for i = 1, 150 do specks[i] = {rnd(160), 10 + rnd(134)} end
+
+local function mid(a, v, b) return math.max(a, math.min(v, b)) end
+local function dist(dx, dy) return math.sqrt(dx * dx + dy * dy) end
+local function radius() return math.floor(12 + L * 0.5) end
+
+local function disc(x, y, r, c)
+  for dy = -r, r do
+    local w = math.sqrt(r * r - dy * dy)
+    line(x - w, y + dy, x + w, y + dy, c)
+  end
+end
+
+local function burst(x, y, n, c)
+  for i = 1, n do
+    local a, s = rnd() * 6.283, 0.3 + rnd() * 1.2
+    parts[#parts + 1] = {x, y, math.cos(a) * s, math.sin(a) * s, 12 + rnd(14), c}
+  end
+end
+
+local function pop(s, x, y, c) pops[#pops + 1] = {s, x, y, 40, c} end
+
+local function start()
+  state = "play"
+  L, px, py, fx, fy, cd, shake = 80, 80, 76, 0, -1, 0, 0
+  score, kills, time, spawn = 0, 0, 0, 60
+  shades, bolts, motes, parts, pops = {}, {}, {}, {}, {}
+  sfx(4, 0)
+end
+
+local function finish(w)
+  state, won, endt = "over", w, 0
+  if w then score = score + math.floor(L) * 5 end
+  best = math.max(best, score)
+  sfx(w and 6 or 5, 0)
+end
+
+local function play_update()
+  time = time + 1
+  local p = time / DAWN
+  -- move
+  local dx, dy = 0, 0
+  if btn(0) then dx = -1 end
+  if btn(1) then dx = 1 end
+  if btn(2) then dy = -1 end
+  if btn(3) then dy = 1 end
+  if dx ~= 0 or dy ~= 0 then
+    if dx ~= 0 and dy ~= 0 then dx, dy = dx * 0.7071, dy * 0.7071 end
+    fx, fy = dx, dy
+    px, py = mid(4, px + dx, 155), mid(14, py + dy, 139)
+  end
+  -- the light drains, faster as the night goes on
+  L = L - (2 + 2 * p) / 60
+  local r = radius()
+  -- fire: auto-aim at the nearest shade you can see, else the way you face
+  if cd > 0 then cd = cd - 1 end
+  if btnp(4) and cd == 0 and L > BOLT then
+    local tx, ty, bd = fx, fy, r + 4
+    for _, s in ipairs(shades) do
+      local d = dist(s.x - px, s.y - py)
+      if d < bd and d > 0 then bd, tx, ty = d, (s.x - px) / d, (s.y - py) / d end
+    end
+    bolts[#bolts + 1] = {x = px, y = py, vx = tx * 3, vy = ty * 3, life = 45}
+    L, cd = L - BOLT, 12
+    sfx(0, 0)
+  end
+  -- spawn shades at the edge of the screen
+  spawn = spawn - 1
+  if spawn <= 0 then
+    spawn = 80 - 55 * p
+    local a = rnd() * 6.283
+    local big = p > 0.2 and rnd(5) == 0
+    shades[#shades + 1] = {
+      x = mid(-6, 80 + math.cos(a) * 120, 166), y = mid(6, 77 + math.sin(a) * 120, 150),
+      hp = big and 3 or 1, big = big, sp = (big and 0.3 or 0.4) + 0.25 * p, ph = rnd(60)}
+  end
+  -- shades chase; touching one eats light
+  for i = #shades, 1, -1 do
+    local s = shades[i]
+    local d = dist(px - s.x, py - s.y)
+    if d < 6 then
+      table.remove(shades, i)
+      L, shake = L - HURT, 10
+      burst(px, py, 16, 6)
+      pop("-" .. HURT, px - 6, py - 12, 6)
+      sfx(3, 1)
+    else
+      s.x, s.y = s.x + (px - s.x) / d * s.sp, s.y + (py - s.y) / d * s.sp
+    end
+  end
+  -- bolts
+  for i = #bolts, 1, -1 do
+    local b = bolts[i]
+    b.x, b.y, b.life = b.x + b.vx, b.y + b.vy, b.life - 1
+    local dead = b.life <= 0 or b.x < 0 or b.x > 160 or b.y < 10 or b.y > 144
+    for j = #shades, 1, -1 do
+      local s = shades[j]
+      if not dead and dist(s.x - b.x, s.y - b.y) < (s.big and 7 or 6) then
+        dead = true
+        s.hp = s.hp - 1
+        sfx(1, 1)
+        burst(b.x, b.y, 6, 14)
+        if s.hp <= 0 then
+          table.remove(shades, j)
+          local pts = s.big and 30 or 10
+          kills, score, shake = kills + 1, score + pts, 4
+          burst(s.x, s.y, 14, s.big and 5 or 14)
+          pop("+" .. pts, s.x - 6, s.y - 10, 4)
+          for k = 1, s.big and 3 or 1 do
+            motes[#motes + 1] = {x = mid(6, s.x + (k - 1) * (rnd(13) - 6), 154),
+              y = mid(16, s.y + (k - 1) * (rnd(13) - 6), 138), life = 420}
+          end
+        end
+      end
+    end
+    if dead then table.remove(bolts, i) end
+  end
+  -- motes: drift to the player when close, refuel on touch
+  for i = #motes, 1, -1 do
+    local m = motes[i]
+    m.life = m.life - 1
+    local d = dist(px - m.x, py - m.y)
+    if d < 6 then
+      table.remove(motes, i)
+      L, score = math.min(100, L + MOTE), score + 1
+      burst(px, py, 8, 8)
+      sfx(2, 2)
+    elseif m.life <= 0 then
+      table.remove(motes, i)
+    elseif d < 20 then
+      m.x, m.y = m.x + (px - m.x) / d * 1.3, m.y + (py - m.y) / d * 1.3
+    end
+  end
+  for i = #parts, 1, -1 do
+    local q = parts[i]
+    q[1], q[2], q[5] = q[1] + q[3], q[2] + q[4], q[5] - 1
+    if q[5] <= 0 then table.remove(parts, i) end
+  end
+  for i = #pops, 1, -1 do
+    local q = pops[i]
+    q[3], q[4] = q[3] - 0.3, q[4] - 1
+    if q[4] <= 0 then table.remove(pops, i) end
+  end
+  if shake > 0 then shake = shake - 1 end
+  if L < 20 and time % 30 == 0 then sfx(7, 3) end
+  if L <= 0 then L = 0 finish(false)
+  elseif time >= DAWN then finish(true) end
+end
+
+function update()
+  t = t + 1
+  if state == "title" then
+    if btnp(4) then start() end
+  elseif state == "play" then
+    play_update()
+  else
+    endt = endt + 1
+    if endt > 40 then
+      if btnp(4) then start()
+      elseif btnp(5) then state = "title" sfx(4, 0) end
+    end
+  end
+end
+
+local function ctext(s, y, c) text(s, 80 - #s * 2, y, c) end
+
+local function play_draw()
+  local ox, oy = 0, 0
+  if shake > 0 then ox, oy = rnd(3) - 1, rnd(3) - 1 end
+  local r = radius() + (t // 6) % 2
+  local x, y = px + ox, py + oy
+  cls(0)
+  -- what the light reaches is all there is
+  disc(x, y, r, 1)
+  for _, m in ipairs(motes) do disc(m.x + ox, m.y + oy, 3, 1) end
+  for _, b in ipairs(bolts) do disc(b.x + ox, b.y + oy, 5, 1) end
+  for _, s in ipairs(specks) do
+    local dx, dy = s[1] - px, s[2] - py
+    if dx * dx + dy * dy < r * r - 40 then pix(s[1] + ox, s[2] + oy, 2) end
+  end
+  for _, m in ipairs(motes) do
+    if m.life > 120 or (m.life // 5) % 2 == 0 then spr(4, m.x - 4 + ox, m.y - 4 + oy) end
+  end
+  for _, s in ipairs(shades) do
+    local d = dist(s.x - px, s.y - py)
+    local sx, sy = s.x + ox, s.y + oy
+    if d < r then
+      spr(s.big and 3 or 1 + ((t + s.ph) // 10) % 2, sx - 4, sy - 4)
+    elseif d < r + 30 and ((t + s.ph) // 8) % 6 > 0 then
+      -- eyes in the dark
+      pix(sx - 2, sy - 1, 6) pix(sx + 1, sy - 1, 6)
+    end
+  end
+  for _, b in ipairs(bolts) do
+    rect(b.x - 1 + ox, b.y - 1 + oy, 2, 2, 4, true)
+    pix(b.x - b.vx + ox, b.y - b.vy + oy, 8)
+  end
+  spr(0, x - 4, y - 4, fx < 0)
+  for _, q in ipairs(parts) do pix(q[1] + ox, q[2] + oy, q[6]) end
+  for _, q in ipairs(pops) do text(q[1], q[2] + ox, q[3] + oy, q[5]) end
+  -- hud
+  rect(0, 0, 160, 9, 0, true)
+  line(0, 9, 159, 9, 1)
+  local low = L < 20
+  text("LIGHT", 2, 2, (low and (t // 8) % 2 == 0) and 6 or 3)
+  rect(24, 1, 52, 7, 2)
+  rect(25, 2, math.ceil(L / 2), 5, low and 6 or (L < 45 and 7 or 8), true)
+  text("DAWN " .. math.ceil((DAWN - time) / 60), 82, 2, 13)
+  local s = tostring(score)
+  text(s, 158 - #s * 4, 2, 4)
+end
+
+function draw()
+  if state == "title" then
+    cls(0)
+    local r = 30 + math.floor(math.sin(t / 20) * 4)
+    disc(80, 50, r, 1)
+    spr(0, 76, 46)
+    spr(4, 60, 40) spr(4, 92, 58)
+    spr(1 + (t // 10) % 2, 112, 26) spr(3, 42, 66)
+    pix(20, 30, 6) pix(23, 30, 6) pix(140, 70, 6) pix(143, 70, 6)
+    ctext("L U M E N", 6, 8)
+    ctext("LIGHT IS YOUR SIGHT, AMMO AND LIFE", 90, 4)
+    ctext("IT DRAINS. EVERY BOLT SPENDS IT.", 99, 3)
+    ctext("KILL SHADES, GRAB MOTES, SEE DAWN.", 106, 3)
+    ctext("D-PAD MOVE    A FIRE (AUTO-AIM)", 118, 13)
+    if (t // 25) % 2 == 0 then ctext("PRESS A", 132, 8) end
+  elseif state == "play" then
+    play_draw()
+  else
+    cls(won and 8 or 0)
+    local c1, c2 = won and 5 or 6, won and 0 or 3
+    if won then disc(80, 150, 60, 7) disc(80, 150, 44, 4) end
+    ctext(won and "DAWN BREAKS" or "THE LIGHT WENT OUT", 24, c1)
+    ctext(won and "YOU KEPT THE DARK OUT" or "THE DARK TOOK YOU", 34, c2)
+    ctext("SCORE " .. score, 54, c2)
+    ctext("SHADES SLAIN " .. kills, 63, c2)
+    ctext("SURVIVED " .. time // 60 .. " OF " .. DAWN // 60 .. " SEC", 72, c2)
+    ctext("BEST " .. best, 81, c1)
+    if endt > 40 and (t // 25) % 2 == 0 then ctext("A RETRY    B TITLE", 100, won and 0 or 8) end
+  end
+end

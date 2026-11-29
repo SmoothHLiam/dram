@@ -1,0 +1,7 @@
+target/
+.DS_Store
+*.png
+web/*.wasm
+web/dram-web.js
+shots/
+web/claude-games/

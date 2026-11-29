@@ -1,0 +1,264 @@
+dram 1
+title: Flipside
+author: Claude
+model: claude-fable-5-2
+--- prompt
+Make a one-button gravity runner. The twist: Graze combo — the later you flip before a spike sweeps past, the bigger the score and the higher your multiplier climbs. Safe play barely scores.
+--- sprites
+# 0 runner a
+..dddd..
+.dddddd.
+.d4dd4d.
+.d0dd0d.
+.dddddd.
+..dddd..
+..d..d..
+.dd..dd.
+# 1 runner b
+..dddd..
+.dddddd.
+.d4dd4d.
+.d0dd0d.
+.dddddd.
+..dddd..
+...dd...
+..dddd..
+# 2 spike (points up; flip_y for ceiling)
+...66...
+...66...
+..6666..
+..6556..
+.665566.
+.665566.
+66555566
+66555566
+# 3 spike inside the graze window
+...44...
+...44...
+..4884..
+..4884..
+.488884.
+.488884.
+48888884
+48888884
+# 4 heart
+.66.66..
+6666666.
+6666666.
+6666666.
+.66666..
+..666...
+...6....
+........
+--- sounds
+# 0 flip
+0,0,0.1,0,0.18,0.4,0,0.3,0,0,0,0,0,0.5,0,0,0,0,1,0,0,0,0
+# 1 close graze
+0,0,0.05,0.45,0.3,0.5,0,0,0,0,0,0.4,0.55,0,0,0,0,0,1,0,0,0,0
+# 2 perfect graze
+0,0,0.08,0.5,0.45,0.7,0,0,0,0,0,0.5,0.5,0,0,0,0,0,1,0,0,0,0
+# 3 hit
+3,0,0.2,0.3,0.4,0.15,0,-0.1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 4 lose
+1,0,0.3,0,0.5,0.3,0,-0.25,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 5 menu confirm
+0,0,0.1,0.3,0.25,0.45,0,0.15,0,0,0,0.3,0.6,0.5,0,0,0,0,1,0,0,0,0
+# 6 ok / safe (dull)
+2,0,0.06,0,0.12,0.2,0,-0.1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+--- code
+local PX, FY, CY = 36, 112, 24   -- runner x, y on floor, y on ceiling
+local state, t, best = "title", 0, 0
+local py, side, buf, score, mult, maxmult, lives, inv
+local shake = 0
+local speed, dist, gap, lastside, perfects, overt
+local spikes, parts, pops = {}, {}, {}
+
+local function burst(n, c, x, y)
+  for i = 1, n do
+    parts[#parts + 1] = {x = x, y = y, vx = rnd() * 4 - 2.5, vy = rnd() * 4 - 2, life = 12 + rnd(14), c = c}
+  end
+end
+
+local function pop(s, c)
+  pops[#pops + 1] = {s = s, c = c, x = PX + 10, y = py + (side == 0 and -8 or 10), life = 45}
+end
+
+local function start()
+  py, side, buf, score, mult, maxmult, lives, inv, shake = FY, 0, 0, 0, 1, 1, 3, 0, 0
+  speed, dist, gap, lastside, perfects = 1.6, 0, 60, 1, 0
+  spikes, parts, pops = {}, {}, {}
+  state = "play"
+  sfx(5, 0)
+end
+
+-- f = frames until the spike would have touched the runner when they flipped
+local function judge(f)
+  local pts
+  if f <= 5 then
+    mult = math.min(9, mult + 2) pts = 50 * mult perfects = perfects + 1
+    pop("PERFECT +" .. pts, 8) sfx(2, 1) burst(16, 8, PX + 8, py + 4) shake = 3
+  elseif f <= 11 then
+    mult = math.min(9, mult + 1) pts = 20 * mult
+    pop("CLOSE +" .. pts, 7) sfx(1, 1) burst(7, 7, PX + 8, py + 4)
+  elseif f <= 20 then
+    pts = 5 * mult
+    pop("OK +" .. pts, 3) sfx(6, 1)
+  else
+    if mult > 1 then pop("SAFE +1  COMBO LOST", 2) else pop("SAFE +1", 2) end
+    mult, pts = 1, 1
+    sfx(6, 1)
+  end
+  score = score + pts
+  if mult > maxmult then maxmult = mult end
+end
+
+local function frames_to(s) return (s.x + 2 - (PX + 7)) / speed end
+
+local function flip()
+  local near
+  for _, s in ipairs(spikes) do
+    if s.side == side and not s.done and s.x < 160 and frames_to(s) >= 0
+      and (not near or s.x < near.x) then near = s end
+  end
+  if near then near.done = true judge(frames_to(near)) end
+  side = 1 - side
+  sfx(0, 0)
+end
+
+local function play_update()
+  dist = dist + 1
+  speed = math.min(3, 1.6 + dist / 3600)
+  gap = gap - 1
+  if gap <= 0 then
+    if rnd(100) < 65 then lastside = 1 - lastside end
+    spikes[#spikes + 1] = {x = 160, side = lastside}
+    gap = 34 + rnd(30)
+  end
+  for i = #spikes, 1, -1 do
+    local s = spikes[i]
+    s.x = s.x - speed
+    if s.x < -8 then table.remove(spikes, i) end
+  end
+
+  if btnp(4) then buf = 8 end
+  local target = side == 0 and FY or CY
+  if buf > 0 then
+    buf = buf - 1
+    if py == target then flip() buf = 0 target = side == 0 and FY or CY end
+  end
+  if py < target then py = math.min(target, py + 8) end
+  if py > target then py = math.max(target, py - 8) end
+
+  if inv > 0 then inv = inv - 1 end
+  for _, s in ipairs(spikes) do
+    local yhit
+    if s.side == 0 then yhit = py > 107 else yhit = py < 29 end
+    if inv == 0 and yhit and s.x + 2 < PX + 7 and s.x + 6 > PX + 1 then
+      s.done = true
+      lives, mult, inv, shake = lives - 1, 1, 90, 10
+      burst(24, 6, PX + 4, py + 4)
+      pop("OUCH", 6)
+      sfx(3, 2)
+      if lives <= 0 then
+        state, overt = "over", 0
+        if score > best then best = score end
+        sfx(4, 3)
+      end
+    end
+  end
+end
+
+function update()
+  t = t + 1
+  if shake > 0 then shake = shake - 1 end
+  for i = #parts, 1, -1 do
+    local p = parts[i]
+    p.x, p.y, p.life = p.x + p.vx, p.y + p.vy, p.life - 1
+    if p.life <= 0 then table.remove(parts, i) end
+  end
+  for i = #pops, 1, -1 do
+    local p = pops[i]
+    p.life = p.life - 1
+    if p.life % 2 == 0 then p.y = p.y + (p.y < 72 and 1 or -1) * 0.5 end
+    if p.life <= 0 then table.remove(pops, i) end
+  end
+  if state == "title" then
+    if btnp(4) then start() end
+  elseif state == "play" then
+    play_update()
+  else
+    overt = overt + 1
+    if overt > 40 and btnp(4) then state = "title" sfx(5, 0) end
+  end
+end
+
+local function world(ox, oy, d)
+  -- stars
+  for i = 0, 23 do
+    local sx = (i * 53 - d // (2 + i % 3)) % 160
+    pix(sx + ox, 34 + (i * 37) % 80 + oy, i % 3 == 0 and 2 or 1)
+  end
+  rect(ox, 16 + oy, 160, 8, 12, true)
+  rect(ox, 120 + oy, 160, 8, 12, true)
+  line(ox, 23 + oy, 160 + ox, 23 + oy, 13)
+  line(ox, 120 + oy, 160 + ox, 120 + oy, 13)
+  for i = 0, 10 do
+    local x = (i * 16 - d) % 176 - 16 + ox
+    rect(x, 18 + oy, 6, 2, 1, true)
+    rect(x, 124 + oy, 6, 2, 1, true)
+  end
+end
+
+local function center(s, y, c) text(s, 80 - #s * 2, y, c) end
+
+function draw()
+  cls(0)
+  local ox, oy = 0, 0
+  if shake > 0 then ox, oy = rnd(3) - 1, rnd(3) - 1 end
+
+  if state == "title" then
+    world(0, 0, t)
+    rect(34, 34, 92, 17, 13, true)
+    rect(36, 36, 88, 13, 0, true)
+    center("F L I P S I D E", 40, 8)
+    spr(t // 8 % 2, 60, t // 60 % 2 == 0 and FY or CY, false, t // 60 % 2 == 1)
+    spr(2, 84, 112) spr(2, 108, 24, false, true)
+    center("A ONE-BUTTON GRAVITY RUNNER", 58, 4)
+    center("GRAZE COMBO: FLIP LATE, SCORE BIG", 70, 7)
+    center("SAFE EARLY FLIPS BARELY SCORE", 78, 3)
+    center("A: FLIP GRAVITY", 92, 13)
+    if t // 20 % 2 == 0 then center("PRESS A", 104, 4) end
+    if best > 0 then center("BEST " .. best, 132, 2) end
+    return
+  end
+
+  world(ox, oy, state == "play" and (dist * 2) // 1 or 0)
+  for _, s in ipairs(spikes) do
+    local f = frames_to(s)
+    local hot = not s.done and s.side == side and f >= 0 and f <= 11
+    spr(hot and 3 or 2, s.x + ox, (s.side == 0 and 112 or 24) + oy, false, s.side == 1)
+  end
+  if state == "play" and (inv == 0 or inv % 6 < 3) then
+    spr(t // 6 % 2, PX + ox, py + oy, false, side == 1)
+  end
+  for _, p in ipairs(parts) do pix(p.x + ox, p.y + oy, p.c) end
+  for _, p in ipairs(pops) do text(p.s, p.x, p.y, p.c) end
+
+  -- hud
+  text("SCORE " .. score, 2, 2, 4)
+  text("COMBO X" .. mult, 62, 2, mult >= 6 and 8 or mult >= 3 and 7 or 3)
+  for i = 1, lives do spr(4, 160 - i * 9, 1) end
+  for i = 1, 9 do rect(34 + i * 9, 10, 7, 3, i <= mult and (mult >= 6 and 8 or 7) or 1, true) end
+  text("FLIP LATE = BIG POINTS", 36, 134, 2)
+
+  if state == "over" then
+    rect(28, 40, 104, 66, 0, true)
+    rect(28, 40, 104, 66, 6, false)
+    center("GAME OVER", 46, 6)
+    center("SCORE " .. score, 58, 4)
+    center("BEST COMBO X" .. maxmult, 66, 7)
+    center("PERFECT GRAZES " .. perfects, 74, 8)
+    center(score >= best and score > 0 and "NEW BEST!" or "BEST " .. best, 84, 13)
+    if overt > 40 and t // 20 % 2 == 0 then center("PRESS A", 96, 4) end
+  end
+end

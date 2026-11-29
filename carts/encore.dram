@@ -1,0 +1,316 @@
+dram 1
+title: Encore
+author: Claude
+model: claude-fable-5-2
+--- prompt
+Make an echo / replay arena shooter. The twist: Every life replays beside you — the instant you die, your whole run is recorded and returns from the next take on as an intangible echo that moves and fires exactly as you did. Enemies only chase the live you, so your echoes pour uninterrupted fire into the CORE. Stack enough past selves to burst it in one take before your 7 takes run out.
+--- sprites
+# 0 player
+..4444..
+.444444.
+44044044
+44044044
+44444444
+.444444.
+.4.44.4.
+.4....4.
+# 1 echo
+..dddd..
+.d....d.
+d.c..c.d
+d.c..c.d
+d......d
+.d....d.
+.d.dd.d.
+.d....d.
+# 2 chaser a
+6......6
+.66..66.
+.666666.
+66866866
+66666666
+.665566.
+.6....6.
+6......6
+# 3 chaser b
+........
+666..666
+.666666.
+66866866
+66666666
+.665566.
+6.6..6.6
+........
+--- sounds
+# 0 shoot
+0,0,0.08,0,0.15,0.6,0.2,-0.3,0,0,0,0,0,0.5,0,0,0,0,1,0,0,0,0
+# 1 core hit
+3,0,0.04,0.2,0.12,0.45,0,-0.2,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 2 chaser pop
+0,0,0.05,0.3,0.2,0.3,0,0.2,0,0,0,0,0,0.5,0,0,0,0,1,0,0,0,0
+# 3 death / cut
+3,0,0.2,0.3,0.4,0.15,0,-0.1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 4 confirm
+0,0,0.05,0.45,0.35,0.55,0,0,0,0,0,0.4,0.55,0,0,0,0,0,1,0,0,0,0
+# 5 win
+0,0,0.3,0.5,0.6,0.4,0,0.15,0,0,0,0.3,0.6,0.5,0,0,0,0,1,0,0,0,0
+# 6 lose
+1,0,0.3,0,0.5,0.3,0,-0.25,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+# 7 take start
+2,0,0.2,0,0.3,0.3,0,0.2,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+--- code
+local CX, CY, CR = 80, 78, 11
+local TAKES, LEN, MAXHP = 7, 720, 280
+local state, t = "title", 0
+local take, best, won = 0, 0, false
+local px, py, fx, fy, cool, hp, tt, spawn = 80, 130, 0, -1, 0, MAXHP, 0, 60
+local recs, cur = {}, nil
+local bul, en, parts, pops = {}, {}, {}, {}
+local shake, flash, cutt, cutmsg = 0, 0, 0, ""
+
+local function burst(x, y, n, c, sp)
+  for i = 1, n do
+    local a = rnd() * 6.283
+    local s = (0.3 + rnd()) * sp
+    parts[#parts + 1] = {x, y, math.cos(a) * s, math.sin(a) * s, 10 + rnd(20), c}
+  end
+end
+
+local function pop(s, x, y, c) pops[#pops + 1] = {s, x, y, 45, c} end
+
+local function fire(x, y, d, live)
+  local dx, dy = (d - 1) // 3 - 1, (d - 1) % 3 - 1
+  local s = (dx ~= 0 and dy ~= 0) and 2.1 or 3
+  bul[#bul + 1] = {x, y, dx * s, dy * s, live}
+end
+
+local function start_take()
+  take = take + 1
+  px, py, fx, fy, cool, hp, tt, spawn = 80, 130, 0, -1, 0, MAXHP, 0, 60
+  en, bul = {}, {}
+  cur = {x = {}, y = {}, f = {}, n = 0}
+  state = "play"
+  sfx(7, 3)
+  if #recs > 0 then pop(#recs .. (#recs > 1 and " ECHOES" or " ECHO") .. " JOIN YOU", 46, 100, 13) end
+end
+
+local function end_take(msg)
+  cur.n = tt
+  recs[#recs + 1] = cur
+  best = math.max(best, (MAXHP - hp) * 100 // MAXHP)
+  burst(px, py, 40, 4, 2)
+  pop("+1 ECHO", px - 12, py - 10, 13)
+  shake, cutt, cutmsg, state = 14, 100, msg, "cut"
+  sfx(3, 2)
+end
+
+local function play_update()
+  tt = tt + 1
+  local dx, dy = 0, 0
+  if btn(0) then dx = -1 end
+  if btn(1) then dx = 1 end
+  if btn(2) then dy = -1 end
+  if btn(3) then dy = 1 end
+  if dx ~= 0 or dy ~= 0 then
+    local s = (dx ~= 0 and dy ~= 0) and 0.7 or 1
+    px = math.max(4, math.min(156, px + dx * s))
+    py = math.max(14, math.min(140, py + dy * s))
+    if not btn(5) then fx, fy = dx, dy end
+  end
+  cool = cool - 1
+  local f = 0
+  if btn(4) and cool <= 0 then
+    f = (fx + 1) * 3 + (fy + 1) + 1
+    fire(px, py, f, true)
+    cool = 6
+    sfx(0, 0)
+  end
+  cur.x[tt], cur.y[tt], cur.f[tt] = px, py, f
+
+  -- echoes replay their take frame for frame
+  for _, r in ipairs(recs) do
+    if tt <= r.n then
+      if r.f[tt] > 0 then fire(r.x[tt], r.y[tt], r.f[tt], false) end
+      if tt == r.n then burst(r.x[tt], r.y[tt], 8, 13, 1) end
+    end
+  end
+
+  for i = #bul, 1, -1 do
+    local b = bul[i]
+    b[1], b[2] = b[1] + b[3], b[2] + b[4]
+    local gone = b[1] < 0 or b[1] > 160 or b[2] < 10 or b[2] > 144
+    local ex, ey = b[1] - CX, b[2] - CY
+    if ex * ex + ey * ey < (CR + 1) * (CR + 1) then
+      hp = hp - 1
+      flash = 3
+      burst(b[1], b[2], 2, b[5] and 8 or 13, 1.5)
+      if tt % 4 == 0 then sfx(1, 1) end
+      gone = true
+    elseif b[5] then
+      for j = #en, 1, -1 do
+        local e = en[j]
+        if math.abs(e[1] - b[1]) < 5 and math.abs(e[2] - b[2]) < 5 then
+          burst(e[1], e[2], 10, 6, 1.5)
+          pop("POP", e[1] - 6, e[2] - 6, 7)
+          sfx(2, 2)
+          table.remove(en, j)
+          gone = true
+          break
+        end
+      end
+    end
+    if gone then table.remove(bul, i) end
+  end
+
+  -- chasers come in from the walls and only want the live you
+  spawn = spawn - 1
+  if spawn <= 0 then
+    local x, y = rnd(160), rnd(134) + 10
+    local side = rnd(4)
+    if side == 0 then x = 0 elseif side == 1 then x = 159 elseif side == 2 then y = 10 else y = 143 end
+    en[#en + 1] = {x, y, 0.45 + take * 0.04 + rnd() * 0.2}
+    spawn = math.max(22, 80 - tt // 12 - take * 5)
+  end
+  local dead = false
+  for _, e in ipairs(en) do
+    local ex, ey = px - e[1], py - e[2]
+    local d = math.sqrt(ex * ex + ey * ey)
+    if d < 5 then dead = true else e[1], e[2] = e[1] + ex / d * e[3], e[2] + ey / d * e[3] end
+  end
+  local cx, cy = px - CX, py - CY
+  if cx * cx + cy * cy < (CR + 4) * (CR + 4) then dead = true end
+
+  if hp <= 0 then
+    hp, won, state, cutt, shake = 0, true, "burst", 110, 40
+    best = 100
+    burst(CX, CY, 200, 8, 3)
+    burst(CX, CY, 100, 7, 2)
+    pop("CORE BURST!", 58, 50, 8)
+    sfx(5, 3)
+  elseif dead then end_take("CUT! YOU DIED")
+  elseif tt >= LEN then end_take("CUT! OUT OF FILM")
+  end
+end
+
+local function reset()
+  take, best, won, recs, parts, pops = 0, 0, false, {}, {}, {}
+  start_take()
+end
+
+function update()
+  t = t + 1
+  if shake > 0 then shake = shake - 1 end
+  if flash > 0 then flash = flash - 1 end
+  for i = #parts, 1, -1 do
+    local p = parts[i]
+    p[1], p[2], p[5] = p[1] + p[3], p[2] + p[4], p[5] - 1
+    if p[5] <= 0 then table.remove(parts, i) end
+  end
+  for i = #pops, 1, -1 do
+    local p = pops[i]
+    p[3], p[4] = p[3] - 0.3, p[4] - 1
+    if p[4] <= 0 then table.remove(pops, i) end
+  end
+  if state == "title" then
+    if btnp(4) then sfx(4, 3) reset() end
+  elseif state == "play" then
+    play_update()
+  elseif state == "cut" or state == "burst" then
+    cutt = cutt - 1
+    if cutt <= 0 or (cutt < 70 and btnp(4)) then
+      if won then state = "over"
+      elseif take >= TAKES then state = "over" sfx(6, 3)
+      else start_take() end
+    end
+  elseif btnp(4) then
+    sfx(4, 3)
+    state = "title"
+  end
+end
+
+local function circ(x, y, r, c)
+  for dy = -r, r do
+    local w = math.floor(math.sqrt(r * r - dy * dy))
+    rect(x - w, y + dy, w * 2 + 1, 1, c, true)
+  end
+end
+
+local function draw_core(ox, oy, dmg)
+  local x, y = CX + ox, CY + oy
+  circ(x, y, CR + (t // 20) % 2, 5)
+  circ(x, y, CR - 2, flash > 0 and 4 or 6)
+  circ(x, y, math.floor(1 + dmg * (CR - 3)), dmg > 0.7 and 8 or 7)
+end
+
+local function draw_world()
+  local ox, oy = 0, 0
+  if shake > 0 then ox, oy = rnd(3) - 1, rnd(3) - 1 end
+  for y = 18, 138, 12 do for x = 8, 152, 12 do pix(x + ox, y + oy, 1) end end
+  if state ~= "burst" and not won then draw_core(ox, oy, 1 - hp / MAXHP) end
+  for _, r in ipairs(recs) do
+    if state == "play" and tt > 0 and tt <= r.n then spr(1, r.x[tt] - 4 + ox, r.y[tt] - 4 + oy) end
+  end
+  for _, e in ipairs(en) do spr(2 + (t // 10) % 2, e[1] - 4 + ox, e[2] - 4 + oy) end
+  for _, b in ipairs(bul) do rect(b[1] - 1 + ox, b[2] - 1 + oy, 2, 2, b[5] and 8 or 13, true) end
+  if state == "play" then
+    spr(0, px - 4 + ox, py - 4 + oy)
+    rect(px + fx * 6 - 1 + ox, py + fy * 6 - 1 + oy, 2, 2, 8, true)
+  end
+  for _, p in ipairs(parts) do pix(p[1] + ox, p[2] + oy, p[6]) end
+  for _, p in ipairs(pops) do text(p[1], p[2], p[3], p[5]) end
+end
+
+local function draw_hud()
+  rect(0, 0, 160, 9, 1, true)
+  text("TAKE " .. take .. "/" .. TAKES, 2, 2, 4)
+  text("CORE", 42, 2, 6)
+  rect(60, 2, 62, 5, 2)
+  rect(61, 3, hp * 60 // MAXHP, 3, 6, true)
+  text("FILM", 126, 2, 3)
+  rect(144, 2, 14, 5, 2)
+  rect(145, 3, (LEN - tt) * 12 // LEN, 3, 8, true)
+end
+
+function draw()
+  cls(0)
+  if state == "title" then
+    draw_core(0, -8, (t % 240) / 240)
+    spr(1, 40, 60) spr(1, 112, 60) spr(1, 76, 96)
+    spr(0, 76, 108)
+    spr(2 + (t // 10) % 2, 20 + (t // 4) % 30, 110)
+    text("E N C O R E", 59, 15, 12)
+    text("E N C O R E", 58, 14, 4)
+    text("EVERY LIFE REPLAYS BESIDE YOU", 22, 28, 8)
+    text("DIE, AND YOUR RUN RETURNS AS AN ECHO", 8, 36, 13)
+    text("STACK ECHOES: BURST THE CORE IN 1 TAKE", 4, 44, 3)
+    text("D-PAD MOVE+AIM  A FIRE  B LOCK AIM", 12, 122, 4)
+    if (t // 30) % 2 == 0 then text("PRESS A", 66, 134, 8) end
+  elseif state == "over" then
+    for _, p in ipairs(parts) do pix(p[1], p[2], p[6]) end
+    if won then
+      text("CORE BURST!", 58, 40, 8)
+      text("ON TAKE " .. take .. " OF " .. TAKES, 50, 56, 4)
+      text("WITH " .. #recs .. " PAST SELVES FIRING", 28, 66, 13)
+      spr(0, 76, 84)
+      for i = 1, #recs do spr(1, 76 + (i - (#recs + 1) / 2) * 12, 96) end
+    else
+      draw_core(0, 0, 0)
+      text("OUT OF TAKES", 56, 40, 6)
+      text("THE CORE HOLDS", 52, 50, 3)
+      text("BEST TAKE: " .. best .. "% BURST", 40, 100, 4)
+    end
+    if (t // 30) % 2 == 0 then text("PRESS A", 66, 126, 8) end
+  else
+    draw_world()
+    draw_hud()
+    if state == "cut" then
+      rect(30, 14, 100, 30, 0, true)
+      rect(30, 14, 100, 30, 13)
+      text(cutmsg, 80 - #cutmsg * 2, 19, 4)
+      local s = "CORE " .. (MAXHP - hp) * 100 // MAXHP .. "% BURST"
+      text(s, 80 - #s * 2, 27, 6)
+      s = take >= TAKES and "NO TAKES LEFT" or "NEXT: YOU + " .. #recs .. (#recs > 1 and " ECHOES" or " ECHO")
+      text(s, 80 - #s * 2, 35, 13)
+    end
+  end
+end

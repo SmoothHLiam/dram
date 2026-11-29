@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dram vs HTML: nine pairs</title>
+<style>
+  body { margin: 0; background: #0b0b12; color: #a9adc1; font: 14px/1.5 ui-monospace, Menlo, monospace; height: 100vh; display: flex; flex-direction: column; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; }
+  button { background: #2b2d42; color: #f4f4f4; border: 0; border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  button[aria-current="true"] { background: #1f4e9c; }
+  main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 8px 8px; min-height: 0; }
+  section { display: flex; flex-direction: column; min-height: 0; }
+  h2 { font-size: 14px; margin: 0 0 4px; color: #f4f4f4; }
+  a { color: #3fa7e0; }
+  iframe { flex: 1; border: 1px solid #2b2d42; background: #000; }
+  #twist { margin: 0; padding: 0 8px 8px; }
+</style>
+<nav id="games" aria-label="Game pairs"></nav>
+<p id="twist"></p>
+<main>
+  <section>
+    <h2>HTML, from GAME_AGENT.md &middot; <a id="html-link" target="_blank" rel="noopener">open alone</a></h2>
+    <iframe id="html" title="HTML version"></iframe>
+  </section>
+  <section>
+    <h2>Dram cart &middot; <a id="dram-link" target="_blank" rel="noopener">open alone</a></h2>
+    <iframe id="dram" title="Dram version"></iframe>
+  </section>
+</main>
+<script>
+  // Click inside a game to give it the keyboard. Both play sound, so pause or reload one if it gets noisy.
+  const games = {
+    flipside: 'One-button gravity runner. Twist: graze combo.',
+    chromashift: 'Top-down arena survivor. Twist: color polarity.',
+    gravlasso: 'Asteroid arena. Twist: no guns, a gravity lasso.',
+    gemini: 'Mirror snake. Twist: two snakes, mirrored controls.',
+    aegis: 'Bullet-parry arena. Twist: the shield is the only weapon.',
+    tempo: 'Arena shooter. Twist: time moves only when you do.',
+    encore: 'Replay arena shooter. Twist: every life replays beside you.',
+    ember: 'Brick-breaker. Twist: keep the ball hot.',
+    lumen: 'Survival in the dark. Twist: light is sight, ammo and health.',
+  };
+  const $ = id => document.getElementById(id);
+  function show(name) {
+    if (!games[name]) name = 'flipside';
+    location.hash = name;
+    $('twist').textContent = games[name];
+    $('html').src = $('html-link').href = `claude-games/${name}/index.html`;
+    $('dram').src = $('dram-link').href = `index.html?cart=carts/${name}.dram`;
+    for (const b of $('games').children) b.setAttribute('aria-current', b.textContent === name);
+  }
+  for (const name in games) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.onclick = () => show(name);
+    $('games').append(b);
+  }
+  show(location.hash.slice(1));
+</script>
+</html>
