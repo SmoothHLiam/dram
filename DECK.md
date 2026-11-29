@@ -4,7 +4,7 @@ The Deck runs the Linux build of `dram`. The built-in controls work as a gamepad
 
 ## Get the build
 
-The `linux` workflow in `.github/workflows/linux.yml` builds it on every push. Download the `dram-linux-x86_64` artifact from the run. It holds `dram`, the `carts` folder and this file.
+Download `dram-linux-x86_64.tar.gz` from the [latest release](https://github.com/SmoothHLiam/dram/releases/latest). It holds `dram`, the `carts` folder and this file.
 
 To build on a Linux machine instead:
 
@@ -16,7 +16,7 @@ cargo build --release -p dram-desktop
 ## Install
 
 1. Switch the Deck to Desktop Mode (Steam button, Power, Switch to Desktop).
-2. Unzip the artifact to `/home/deck/dram`.
+2. Extract the download into `/home/deck`, so you get `/home/deck/dram`.
 3. Open Konsole and run `chmod +x /home/deck/dram/dram`.
 4. In Steam, choose Games, then Add a Non-Steam Game, then Browse, and pick `/home/deck/dram/dram`.
 5. Return to Gaming Mode and start it from Library, Non-Steam.
