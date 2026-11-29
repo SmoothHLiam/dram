@@ -13,6 +13,9 @@
   details, #error { width: min(100%, 640px); }
   #error { color: #d1344b; white-space: pre-wrap; }
   pre { white-space: pre-wrap; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: center; width: min(100%, 640px); }
+  a { color: #3fa7e0; }
+  a[aria-current] { color: #f4f4f4; text-decoration: none; }
 </style>
 <h1 id="title">Dram</h1>
 <canvas id="screen" width="160" height="144" aria-label="Game screen"></canvas>
@@ -30,12 +33,23 @@
 </div>
 <p>Arrows move, Z is A, X is B. <button id="pause" aria-pressed="false" style="padding:4px 12px">Pause (P)</button></p>
 <details><summary>The prompt that made this game</summary><pre id="prompt"></pre></details>
+<nav id="carts" aria-label="Games"></nav>
 <script src="dram-web.js"></script>
 <script>
 (async () => {
   const $ = id => document.getElementById(id);
   const fail = msg => { $('error').textContent = msg; };
   const url = new URLSearchParams(location.search).get('cart') || 'carts/hello.dram';
+  // The list of bundled games, written by web/build.sh. Any other cart plays with ?cart=<its URL>.
+  fetch('carts.json').then(r => r.ok ? r.json() : []).catch(() => []).then(list => {
+    for (const cart of list) {
+      const a = document.createElement('a');
+      a.textContent = cart.title;
+      a.href = '?cart=' + encodeURIComponent(cart.file);
+      if (cart.file === url) a.setAttribute('aria-current', 'page');
+      $('carts').append(a);
+    }
+  });
   let text;
   try {
     const res = await fetch(url);

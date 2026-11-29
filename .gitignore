@@ -10,3 +10,4 @@ ios/build/
 ios/Dram.xcodeproj/
 ios/Dram/Info.plist
 !assets/logo.png
+web/carts.json

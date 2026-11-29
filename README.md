@@ -23,6 +23,14 @@ One rule defines it: **a whole game, with its art and sound, fits in a single co
 
 Ten cartridges are in [`carts/`](carts). Nine were written by agents; `hello.dram` was written by hand.
 
+**In your browser, now:** https://smoothhliam.github.io/dram/
+
+Any cartridge plays from a link. Add `?cart=` and the address of a `.dram` file, for example one in your own repository:
+
+```
+https://smoothhliam.github.io/dram/?cart=https://raw.githubusercontent.com/SmoothHLiam/dram/main/carts/ember.dram
+```
+
 **Desktop.** On macOS or Linux, this installs the `dram` program into `~/.local/bin`:
 
 ```
@@ -35,7 +43,7 @@ On Windows, download `dram-windows-x86_64.zip` from the [latest release](https:/
 
 Arrows move, Z or Enter is A, X is B, P pauses, Esc quits. A gamepad works too. Copy `carts/` next to the `dram` program and start it with no arguments to get a menu.
 
-**Browser.** Needs [Emscripten](https://emscripten.org) and `rustup target add wasm32-unknown-emscripten`.
+**Browser, built yourself.** Needs [Emscripten](https://emscripten.org) and `rustup target add wasm32-unknown-emscripten`.
 
 ```
 web/build.sh

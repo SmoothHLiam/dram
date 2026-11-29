@@ -1,0 +1,40 @@
+# Builds the browser player and publishes it, with the carts, to GitHub Pages.
+name: pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add wasm32-unknown-emscripten
+      - name: install Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk
+          ./emsdk/emsdk install latest
+          ./emsdk/emsdk activate latest
+      - run: source emsdk/emsdk_env.sh && web/build.sh
+      - name: assemble the site
+        # compare.html is left out: it needs a local clone of another repository
+        run: |
+          mkdir site
+          cp web/index.html web/dram-web.js web/dram_web.wasm web/carts.json site/
+          cp -r carts site/carts
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
