@@ -33,7 +33,7 @@ jobs:
           cp web/index.html web/dram-web.js web/dram_web.wasm web/carts.json site/
           cp -r carts site/carts
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: site
       - id: deploy
