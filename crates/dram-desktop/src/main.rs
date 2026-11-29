@@ -3,7 +3,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 const USAGE: &str = "usage:
-  dram run <cart>     play in a window (arrows, Z = A, X = B, P pauses, Esc quits)
+  dram run <cart>     play in a window (arrows, Z = A, X = B, P pauses, Esc quits;
+                      or a gamepad: D-pad or left stick, A, B, Start pauses)
   dram check <cart>   validate the cart, run 60 frames, report its size and describe each sound
   dram shot <cart> [--frames N] [--input SCRIPT] [--bot FILE] [--at N,N] [--wav FILE] [-o out.png]
                       run N frames headless (default 60), save the screen, print trace() lines
@@ -179,15 +180,18 @@ fn run(mut con: Console) -> Result<(), String> {
     let keys = [(Key::Left, LEFT), (Key::Right, RIGHT), (Key::Up, UP), (Key::Down, DOWN), (Key::Z, A), (Key::X, B)];
     let mut rgb = vec![0u32; W * H];
     let mut samples = [0f32; SAMPLES_PER_TICK];
-    let mut paused = false;
+    let mut pads = gilrs::Gilrs::new().map_err(|e| eprintln!("no gamepad: {e}")).ok();
+    let (mut paused, mut start_was) = (false, false);
     while window.is_open() && !window.is_key_down(Key::Escape) {
+        let (pad, start) = pads.as_mut().map_or((0, false), gamepad);
         // Pause belongs to the console, so no cart has to implement it.
-        paused ^= window.is_key_pressed(Key::P, KeyRepeat::No);
+        paused ^= window.is_key_pressed(Key::P, KeyRepeat::No) || (start && !start_was);
+        start_was = start;
         if paused {
             window.update();
             continue;
         }
-        let buttons = keys.iter().filter(|(k, _)| window.is_key_down(*k)).fold(0, |m, (_, b)| m | b);
+        let buttons = keys.iter().filter(|(k, _)| window.is_key_down(*k)).fold(pad, |m, (_, b)| m | b);
         con.tick(buttons);
         for line in con.traces() {
             eprintln!("trace: {line}");
@@ -204,6 +208,27 @@ fn run(mut con: Console) -> Result<(), String> {
         window.update_with_buffer(&rgb, W, H).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Buttons held on any connected gamepad, and whether Start is down.
+fn gamepad(pads: &mut gilrs::Gilrs) -> (u8, bool) {
+    use gilrs::{Axis, Button};
+    while pads.next_event().is_some() {} // gilrs only updates its state as events are read
+    let (mut held, mut start) = (0, false);
+    for (_, p) in pads.gamepads() {
+        let (x, y) = (p.value(Axis::LeftStickX), p.value(Axis::LeftStickY));
+        let map = [
+            (p.is_pressed(Button::DPadLeft) || x < -0.5, LEFT),
+            (p.is_pressed(Button::DPadRight) || x > 0.5, RIGHT),
+            (p.is_pressed(Button::DPadUp) || y > 0.5, UP),
+            (p.is_pressed(Button::DPadDown) || y < -0.5, DOWN),
+            (p.is_pressed(Button::South), A),
+            (p.is_pressed(Button::East), B),
+        ];
+        held |= map.iter().filter(|m| m.0).fold(0, |m, b| m | b.1);
+        start |= p.is_pressed(Button::Start);
+    }
+    (held, start)
 }
 
 fn audio(queue: Arc<Mutex<VecDeque<f32>>>) -> Result<cpal::Stream, String> {
