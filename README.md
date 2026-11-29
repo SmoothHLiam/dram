@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" width="320" alt="Dram logo: a small glass of whisky drawn in pixels above the word DRAM and the console's 16 colors"></p>
+
 # Dram
 
 A fantasy console whose intended game developer is an AI agent.
@@ -71,6 +73,8 @@ The agent can check its own work without a person:
 | `carts/` | The cartridges |
 
 Run the tests with `cargo test`.
+
+The logo is a cartridge too: [`assets/logo.dram`](assets/logo.dram), rendered by `dram shot`.
 
 ## Credits
 

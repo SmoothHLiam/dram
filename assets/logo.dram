@@ -1,0 +1,50 @@
+dram 1
+title: Dram logo
+author: Claude
+model: claude-fable-5-2
+--- prompt
+Make a little logo for it, preferably actually inside the engine so it holds true to the look,
+and put it at the top of the readme on github
+--- sprites
+# 0 sparkle
+...4....
+...4....
+.4.4.4..
+..444...
+4444444.
+..444...
+.4.4.4..
+...4....
+--- sounds
+--- code
+-- A dram is a small measure of whisky, so the logo is a small glass.
+-- Render: dram shot assets/logo.dram --frames 1 -o assets/logo.png
+function draw()
+  cls(0)
+  -- the glass: a tumbler that narrows towards a thick base
+  for y = 22, 70 do
+    local hw = 23 - (y - 22) // 8
+    if y >= 44 and y < 65 then
+      rect(80 - hw + 2, y, hw * 2 - 3, 1, y == 44 and 8 or 7, true)
+      rect(80 - hw + 2, y, 3, 1, 8, true)
+    end
+    if y >= 65 then rect(80 - hw, y, hw * 2 + 1, 1, 2, true) end
+    pix(80 - hw, y, 4) pix(80 - hw + 1, y, 3)
+    pix(80 + hw, y, 4) pix(80 + hw - 1, y, 3)
+  end
+  rect(57, 21, 47, 1, 4, true)
+  rect(62, 71, 37, 1, 4, true)
+  spr(0, 106, 14)
+
+  -- the font's 3-wide M reads like an H at this size, so the logo draws a 5-wide one
+  text("DRA", 46, 82, 4, 4)
+  local m = { "4...4", "44.44", "4.4.4", "4...4", "4...4" }
+  for row = 1, 5 do
+    for col = 1, 5 do
+      if m[row]:sub(col, col) == "4" then rect(90 + col * 4, 78 + row * 4, 4, 4, 4, true) end
+    end
+  end
+  text("A FANTASY CONSOLE FOR AGENTS", 24, 112, 3)
+  -- the whole palette
+  for c = 0, 15 do rect(c * 10, 134, 10, 10, c, true) end
+end
