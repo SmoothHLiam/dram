@@ -35,4 +35,8 @@ It prints the reason. "No such file or directory" for `carts` means the `carts` 
 
 ## If the controls do nothing
 
-Open the entry's controller settings and pick the Gamepad layout. Dram reads a gamepad, not keyboard keys sent by Steam.
+Dram reads a gamepad. In Gaming Mode, open the entry's controller settings and pick the Gamepad layout.
+
+In Desktop Mode the Deck's buttons act as a keyboard and mouse instead: the D-pad sends arrow keys, A sends Enter and B sends Escape. Dram takes Enter as A, so the menu works, but B then means "back", not B. Play from Gaming Mode.
+
+When run from Konsole, Dram prints a `gamepad:` line for each gamepad it found. No such line means it sees none.

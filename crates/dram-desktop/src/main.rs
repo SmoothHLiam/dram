@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 const USAGE: &str = "usage:
   dram                show a menu of the carts in the `carts` folder beside the program
-  dram run <cart>     play in a window (arrows, Z = A, X = B, P pauses, Esc quits;
+  dram run <cart>     play in a window (arrows, Z or Enter = A, X = B, P pauses, Esc quits;
                       or a gamepad: D-pad or left stick, A, B, Start pauses, Select quits)
   dram check <cart>   validate the cart, run 60 frames, report its size and describe each sound
   dram shot <cart> [--frames N] [--input SCRIPT] [--bot FILE] [--at N,N] [--wav FILE] [-o out.png]
@@ -230,10 +230,15 @@ fn run(mut con: Console, menu: bool) -> Result<End, String> {
     let queue = Arc::new(Mutex::new(VecDeque::<f32>::new()));
     let _stream = audio(queue.clone()).map_err(|e| eprintln!("no sound: {e}")).ok();
 
-    let keys = [(Key::Left, LEFT), (Key::Right, RIGHT), (Key::Up, UP), (Key::Down, DOWN), (Key::Z, A), (Key::X, B)];
+    let keys = [(Key::Left, LEFT), (Key::Right, RIGHT), (Key::Up, UP), (Key::Down, DOWN), (Key::Z, A), (Key::X, B),
+        // Steam's desktop layout sends Enter for the A button
+        (Key::Enter, A), (Key::Space, A)];
     let mut rgb = vec![0u32; W * H];
     let mut samples = [0f32; SAMPLES_PER_TICK];
     let mut pads = gilrs::Gilrs::new().map_err(|e| eprintln!("no gamepad: {e}")).ok();
+    for (_, p) in pads.iter().flat_map(|g| g.gamepads()) {
+        eprintln!("gamepad: {}", p.name());
+    }
     let (mut paused, mut start_was, mut armed) = (false, false, false);
     while window.is_open() {
         let (mut pad, mut start, mut back) = pads.as_mut().map_or((0, false, false), gamepad);
