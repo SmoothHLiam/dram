@@ -24,7 +24,7 @@ Read both files in full before writing anything. They are short on purpose.
 - `${CLAUDE_PLUGIN_ROOT}/SPEC.md` is the whole machine: limits, cartridge format, every function.
 - `${CLAUDE_PLUGIN_ROOT}/AUTHORING.md` is the contract every game meets, how Dram differs from a browser game, and how to check your work.
 
-`${CLAUDE_PLUGIN_ROOT}/carts/hello.dram` is a small working cartridge if you want to see the format once.
+`${CLAUDE_PLUGIN_ROOT}/carts/hello.dram` is a small working cartridge if you want to see the format once. It is a format example only: it has no title screen, goal or end screen, so it does not meet the contract.
 
 ## 3. Write the cartridge
 
