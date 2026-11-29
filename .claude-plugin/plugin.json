@@ -1,0 +1,10 @@
+{
+  "name": "dram",
+  "description": "Write games for Dram, a fantasy console built for AI agents",
+  "version": "1.2.0",
+  "repository": "https://github.com/SmoothHLiam/dram",
+  "license": "MIT",
+  "author": {
+    "name": "SmoothHLiam"
+  }
+}

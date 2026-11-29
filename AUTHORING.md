@@ -62,10 +62,12 @@ Use a different channel (0-3) for sounds that should overlap.
 
 You can see your game, read values out of it and play it with a script. Use all three.
 
+`dram` is the console's program. In a checkout of the Dram repository, build it with `cargo build --release -p dram-desktop` and call it as `./target/release/dram`.
+
 ```
-./target/release/dram check carts/NAME.dram
-./target/release/dram shot carts/NAME.dram --frames 300 --input 30:a,31:-,60:r,120:ra -o shots/NAME.png
-./target/release/dram shot carts/NAME.dram --frames 3600 --bot shots/NAME-bot.lua --at 60,600,1800 -o shots/NAME.png
+dram check carts/NAME.dram
+dram shot carts/NAME.dram --frames 300 --input 30:a,31:-,60:r,120:ra -o shots/NAME.png
+dram shot carts/NAME.dram --frames 3600 --bot shots/NAME-bot.lua --at 60,600,1800 -o shots/NAME.png
 ```
 
 `check` validates the cart, runs 60 frames with no input, and describes each sound: its length, peak level and rough pitch at the start and end. You cannot hear the sounds, so read those lines. A collect sound should be short and rise; a lose sound should fall.

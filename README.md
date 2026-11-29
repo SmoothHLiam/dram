@@ -23,12 +23,15 @@ One rule defines it: **a whole game, with its art and sound, fits in a single co
 
 Ten cartridges are in [`carts/`](carts). Nine were written by agents; `hello.dram` was written by hand.
 
-**Desktop.** Needs [Rust](https://rustup.rs). Tested on macOS and Linux; Windows should build but has not been tried.
+**Desktop.** On macOS or Linux, this installs the `dram` program into `~/.local/bin`:
 
 ```
-cargo build --release -p dram-desktop
-./target/release/dram run carts/ember.dram
+curl -fsSL https://raw.githubusercontent.com/SmoothHLiam/dram/main/install.sh | sh
 ```
+
+Then, from a copy of this repository, `dram run carts/ember.dram`.
+
+On Windows, download `dram-windows-x86_64.zip` from the [latest release](https://github.com/SmoothHLiam/dram/releases/latest). Every download includes the carts. To build from source instead, with [Rust](https://rustup.rs): `cargo build --release -p dram-desktop`, which gives `./target/release/dram`.
 
 Arrows move, Z or Enter is A, X is B, P pauses, Esc quits. A gamepad works too. Copy `carts/` next to the `dram` program and start it with no arguments to get a menu.
 
@@ -47,15 +50,27 @@ Then open `http://localhost:8000/?cart=carts/ember.dram`.
 
 ## Have an agent write a game
 
-Give an agent [SPEC.md](SPEC.md), [AUTHORING.md](AUTHORING.md), the built `dram` program and one line describing a game. For example:
+**With Claude Code**, install the plugin once:
+
+```
+/plugin marketplace add SmoothHLiam/dram
+/plugin install dram@dram
+```
+
+Then ask for a game in any session: "make me a Dram game about a lighthouse keeper". The skill finds or installs the `dram` program, reads the spec, writes the cartridge and checks it.
+
+**With any other agent**, do the same by hand:
+
+
+Give it [SPEC.md](SPEC.md), [AUTHORING.md](AUTHORING.md), the `dram` program and one line describing a game. For example:
 
 > Write a Dram cartridge at `carts/drift.dram`. Read SPEC.md and AUTHORING.md first. The game: a top-down racer where the track is drawn by the car in front of you.
 
 The agent can check its own work without a person:
 
 ```
-./target/release/dram check carts/drift.dram
-./target/release/dram shot carts/drift.dram --frames 600 --input 30:a,31:-,60:r -o shot.png
+dram check carts/drift.dram
+dram shot carts/drift.dram --frames 600 --input 30:a,31:-,60:r -o shot.png
 ```
 
 `check` validates the cartridge and describes each sound in numbers. `shot` runs the game with no window, saves the screen as an image, and can be driven by a Lua bot that plays the game. [AUTHORING.md](AUTHORING.md) explains both.

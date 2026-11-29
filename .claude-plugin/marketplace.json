@@ -1,0 +1,14 @@
+{
+  "name": "dram",
+  "description": "Dram, a fantasy console built for AI agents",
+  "owner": {
+    "name": "SmoothHLiam"
+  },
+  "plugins": [
+    {
+      "name": "dram",
+      "source": "./",
+      "description": "Write games for Dram, a fantasy console built for AI agents"
+    }
+  ]
+}
