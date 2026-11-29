@@ -1,10 +1,11 @@
-use dram_core::{Console, A, B, DOWN, H, LEFT, RIGHT, SAMPLES_PER_TICK, SAMPLE_RATE, UP, W};
+use dram_core::{Cart, Console, A, B, DOWN, H, LEFT, RIGHT, SAMPLES_PER_TICK, SAMPLE_RATE, UP, W};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 const USAGE: &str = "usage:
+  dram                show a menu of the carts in the `carts` folder beside the program
   dram run <cart>     play in a window (arrows, Z = A, X = B, P pauses, Esc quits;
-                      or a gamepad: D-pad or left stick, A, B, Start pauses)
+                      or a gamepad: D-pad or left stick, A, B, Start pauses, Select quits)
   dram check <cart>   validate the cart, run 60 frames, report its size and describe each sound
   dram shot <cart> [--frames N] [--input SCRIPT] [--bot FILE] [--at N,N] [--wav FILE] [-o out.png]
                       run N frames headless (default 60), save the screen, print trace() lines
@@ -16,7 +17,8 @@ const USAGE: &str = "usage:
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["run", cart] => load(cart).and_then(run),
+        [] => menu(),
+        ["run", cart] => load(cart).and_then(|c| run(c, false)).map(|_| ()),
         ["check", cart] => load(cart).and_then(check),
         ["shot", cart, ref opts @ ..] => shot(cart, opts),
         _ => Err(USAGE.into()),
@@ -167,7 +169,58 @@ fn save(con: &Console, out: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn run(mut con: Console) -> Result<(), String> {
+// The menu is itself a cart: it draws the list and reports the choice with trace().
+const MENU: &str = "local sel = 1
+function update()
+  if btnp(2) then sel = (sel - 2) % #names + 1 end
+  if btnp(3) then sel = sel % #names + 1 end
+  if btnp(4) then trace(sel) end
+end
+function draw()
+  cls(1)
+  text('DRAM', 64, 6, 8, 2)
+  local top = math.max(0, sel - 12)
+  for i = top + 1, math.min(#names, top + 12) do
+    local y = 16 + (i - top) * 9
+    if i == sel then rect(8, y - 2, 144, 9, 12, true) end
+    text(names[i], 12, y, 4)
+  end
+  text('A PLAY  START PAUSE  SELECT BACK', 16, 136, 3)
+end";
+
+fn menu() -> Result<(), String> {
+    let dir = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("carts");
+    let mut carts: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("{}: {e}\n\n{USAGE}", dir.display()))?
+        .filter_map(|f| std::fs::read_to_string(f.ok()?.path()).ok())
+        .filter_map(|text| Some((Cart::parse(&text).ok()?.title, text)))
+        .collect();
+    carts.sort();
+    if carts.is_empty() {
+        return Err(format!("no carts in {}\n\n{USAGE}", dir.display()));
+    }
+    // {:?} writes the titles as quoted strings that Lua reads too
+    let names: Vec<String> = carts.iter().map(|c| format!("{:?}", c.0)).collect();
+    let picker = format!(
+        "dram 1\ntitle: Menu\nauthor: dram\nmodel: none\n--- prompt\n--- sprites\n--- sounds\n--- code\nnames = {{{}}}\n{MENU}",
+        names.join(",")
+    );
+    loop {
+        let End::Pick(i) = run(Console::load(&picker)?, true)? else { return Ok(()) };
+        if let End::Closed = run(Console::load(&carts[i].1)?, false)? {
+            return Ok(());
+        }
+    }
+}
+
+enum End {
+    Closed,
+    Back,
+    Pick(usize),
+}
+
+/// Play until the window closes, the player backs out (Esc or Select), or, for the menu, a cart is picked.
+fn run(mut con: Console, menu: bool) -> Result<End, String> {
     use minifb::{Key, KeyRepeat, Scale, Window, WindowOptions};
     let opts = WindowOptions { scale: Scale::X4, ..WindowOptions::default() };
     let mut window = Window::new(&format!("Dram - {}", con.cart.title), W, H, opts).map_err(|e| e.to_string())?;
@@ -181,9 +234,20 @@ fn run(mut con: Console) -> Result<(), String> {
     let mut rgb = vec![0u32; W * H];
     let mut samples = [0f32; SAMPLES_PER_TICK];
     let mut pads = gilrs::Gilrs::new().map_err(|e| eprintln!("no gamepad: {e}")).ok();
-    let (mut paused, mut start_was) = (false, false);
-    while window.is_open() && !window.is_key_down(Key::Escape) {
-        let (pad, start) = pads.as_mut().map_or((0, false), gamepad);
+    let (mut paused, mut start_was, mut armed) = (false, false, false);
+    while window.is_open() {
+        let (mut pad, mut start, mut back) = pads.as_mut().map_or((0, false, false), gamepad);
+        pad = keys.iter().filter(|(k, _)| window.is_key_down(*k)).fold(pad, |m, (_, b)| m | b);
+        back |= window.is_key_down(Key::Escape);
+        // Whatever was held when this screen opened (the A that picked the cart, the Select
+        // that left it) is ignored until it is let go.
+        armed |= pad == 0 && !start && !back;
+        if !armed {
+            (pad, start, back) = (0, false, false);
+        }
+        if back {
+            return Ok(End::Back);
+        }
         // Pause belongs to the console, so no cart has to implement it.
         paused ^= window.is_key_pressed(Key::P, KeyRepeat::No) || (start && !start_was);
         start_was = start;
@@ -191,10 +255,12 @@ fn run(mut con: Console) -> Result<(), String> {
             window.update();
             continue;
         }
-        let buttons = keys.iter().filter(|(k, _)| window.is_key_down(*k)).fold(pad, |m, (_, b)| m | b);
-        con.tick(buttons);
+        con.tick(pad);
         for line in con.traces() {
-            eprintln!("trace: {line}");
+            match line.parse::<usize>() {
+                Ok(n) if menu => return Ok(End::Pick(n - 1)),
+                _ => eprintln!("trace: {line}"),
+            }
         }
         con.audio(&mut samples);
         {
@@ -207,14 +273,14 @@ fn run(mut con: Console) -> Result<(), String> {
         con.frame(&mut rgb);
         window.update_with_buffer(&rgb, W, H).map_err(|e| e.to_string())?;
     }
-    Ok(())
+    Ok(End::Closed)
 }
 
-/// Buttons held on any connected gamepad, and whether Start is down.
-fn gamepad(pads: &mut gilrs::Gilrs) -> (u8, bool) {
+/// Buttons held on any connected gamepad, and whether Start and Select are down.
+fn gamepad(pads: &mut gilrs::Gilrs) -> (u8, bool, bool) {
     use gilrs::{Axis, Button};
     while pads.next_event().is_some() {} // gilrs only updates its state as events are read
-    let (mut held, mut start) = (0, false);
+    let (mut held, mut start, mut back) = (0, false, false);
     for (_, p) in pads.gamepads() {
         let (x, y) = (p.value(Axis::LeftStickX), p.value(Axis::LeftStickY));
         let map = [
@@ -227,22 +293,33 @@ fn gamepad(pads: &mut gilrs::Gilrs) -> (u8, bool) {
         ];
         held |= map.iter().filter(|m| m.0).fold(0, |m, b| m | b.1);
         start |= p.is_pressed(Button::Start);
+        back |= p.is_pressed(Button::Select);
     }
-    (held, start)
+    (held, start, back)
 }
 
 fn audio(queue: Arc<Mutex<VecDeque<f32>>>) -> Result<cpal::Stream, String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let device = cpal::default_host().default_output_device().ok_or("no output device")?;
-    // shortcut: asks the device for 44.1 kHz stereo, add resampling if a device refuses it
-    let config = cpal::StreamConfig { channels: 2, sample_rate: SAMPLE_RATE, buffer_size: cpal::BufferSize::Default };
+    // Play at whatever rate and channel count the device already uses.
+    // shortcut: f32 output and sample-and-hold resampling, upgrade if a device wants i16 or it sounds rough
+    let default = device.default_output_config().map_err(|e| e.to_string())?;
+    let (rate, channels) = (default.sample_rate(), default.channels());
+    let config = cpal::StreamConfig { channels, sample_rate: rate, buffer_size: cpal::BufferSize::Default };
+    let step = SAMPLE_RATE as f32 / rate as f32;
+    let (mut pos, mut cur) = (1.0f32, 0.0f32);
     let stream = device
         .build_output_stream(
             config,
             move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
                 let mut q = queue.lock().unwrap();
-                for pair in out.chunks_mut(2) {
-                    pair.fill(q.pop_front().unwrap_or(0.0));
+                for frame in out.chunks_mut(channels as usize) {
+                    pos += step;
+                    while pos >= 1.0 {
+                        cur = q.pop_front().unwrap_or(0.0);
+                        pos -= 1.0;
+                    }
+                    frame.fill(cur);
                 }
             },
             |e| eprintln!("sound: {e}"),

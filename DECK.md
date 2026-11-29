@@ -19,17 +19,19 @@ cargo build --release -p dram-desktop
 2. Unzip the artifact to `/home/deck/dram`.
 3. Open Konsole and run `chmod +x /home/deck/dram/dram`.
 4. In Steam, choose Games, then Add a Non-Steam Game, then Browse, and pick `/home/deck/dram/dram`.
-5. Open the new entry's Properties. Set the launch options to the cart to play:
+5. Return to Gaming Mode and start it from Library, Non-Steam.
 
-   ```
-   run /home/deck/dram/carts/ember.dram
-   ```
+It opens a menu of the carts in the `carts` folder. Up and down move, A plays, Start pauses, and Select goes back to the menu. Select on the menu quits. To add a game, drop its `.dram` file into `carts`.
 
-6. Return to Gaming Mode and start it from Library, Non-Steam.
+## If it does not start
 
-To quit, press the Steam button and choose Exit game.
+Run it from Konsole to see why:
 
-One Steam entry plays one cart. To play another, change the launch options, or add `dram` again and rename the entry.
+```
+/home/deck/dram/dram
+```
+
+It prints the reason. "No such file or directory" for `carts` means the `carts` folder is not beside the program. "Permission denied" means step 3 was missed.
 
 ## If the controls do nothing
 
